@@ -340,7 +340,7 @@ async function initAuth() {
   if (!window.msal) { afficherErreur("Bibliothèque Microsoft non chargée. Vérifie la connexion internet puis rouvre l'appli."); return false; }
   if (!CFG.clientId || CFG.clientId === "A_REMPLIR") { afficherErreur("L'appli n'est pas encore configurée (config.js : clientId). Voir INSTALLATION.md."); return false; }
   msalApp = new msal.PublicClientApplication({
-    auth: { clientId: CFG.clientId, authority: "https://login.microsoftonline.com/" + CFG.tenant, redirectUri: location.origin + location.pathname },
+    auth: { clientId: CFG.clientId, authority: "https://login.microsoftonline.com/" + CFG.tenant, redirectUri: location.origin + location.pathname.replace(/index\.html$/i, ""), navigateToLoginRequestUrl: false },
     cache: { cacheLocation: "localStorage" }
   });
   try { const r = await msalApp.handleRedirectPromise(); if (r && r.account) compte = r.account; } catch (e) { console.warn(e); }

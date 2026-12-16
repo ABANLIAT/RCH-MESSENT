@@ -1,7 +1,7 @@
 {
   "name": "Recherche de fuite MESSENT",
   "short_name": "Fuites",
-  "start_url": "./index.html",
+  "start_url": "./",
   "scope": "./",
   "display": "standalone",
   "orientation": "portrait",
