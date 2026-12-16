@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#1b3a6b">
-<title>Recherche de fuite</title>
+<title>Recherche de fuite & entretien</title>
 <link rel="manifest" href="manifest.json">
 <link rel="icon" href="icon-192.png">
 <link rel="apple-touch-icon" href="icon-192.png">
@@ -98,6 +98,25 @@
   @keyframes saut{from{transform:translateY(0) rotate(-6deg)}to{transform:translateY(-14px) rotate(6deg)}}
   .attente{background:#fff;border:1px dashed var(--or);border-radius:12px;padding:12px;margin-bottom:10px}
   .demo{background:#c9a227;color:#fff;text-align:center;font-size:13px;font-weight:700;padding:4px}
+  .gros.bleu{background:linear-gradient(135deg,#2b57a0,#1b3a6b);box-shadow:0 6px 16px rgba(27,58,107,.3)}
+  .barre{display:flex;flex-wrap:wrap;gap:0;margin-bottom:6px}
+  .jours{display:flex;gap:6px;overflow-x:auto;padding:6px 2px 12px;scroll-snap-type:x mandatory;-webkit-overflow-scrolling:touch}
+  .jr{flex:0 0 auto;width:58px;border:2px solid var(--bord);background:#fff;border-radius:14px;padding:6px 0;text-align:center;scroll-snap-align:center;color:var(--txt)}
+  .jr span{display:block;font-size:11.5px;color:var(--gris);font-weight:600}
+  .jr b{display:block;font-size:21px;line-height:1.2}
+  .jr i{display:block;font-style:normal;font-size:12px;font-weight:800;color:var(--bleu);min-height:15px}
+  .jr.passe{background:#f4f6f9}
+  .jr.auj{border-color:var(--or)}
+  .jr.sel{background:var(--bleu);border-color:var(--bleu);color:#fff}
+  .jr.sel span,.jr.sel i{color:#fff}
+  .dossier.ent{border-left-color:var(--vert)}
+  .dossier.fini{opacity:.6;border-left-color:#9aa3b2}
+  .cam.comp{position:relative;padding:0;overflow:hidden;min-height:128px;display:flex;flex-direction:column;justify-content:flex-end}
+  .cam.comp img{position:absolute;inset:0;width:100%;height:100%;object-fit:cover;opacity:.55}
+  .cam.comp b{margin-top:16px}
+  .cam.comp span{position:relative;display:block;padding:4px 6px 2px}
+  .cam.comp .n{display:inline-block;margin:2px auto 10px;width:auto}
+  input[type=password],input[type=tel],input[type=email]{width:100%;font-size:17px;padding:13px;border:2px solid var(--bord);border-radius:10px;font-family:inherit;background:#fff}
 </style>
 </head>
 <body>
@@ -116,109 +135,169 @@
 <script>
 "use strict";
 /* =====================================================================
-   RECHERCHE DE FUITE — appli téléphone des techniciens (MESSENT)
+   RECHERCHE DE FUITE & ENTRETIEN — appli téléphone (MESSENT)
    - lit donnees_fuites.json (écrit par l'appli bureau) sur le SharePoint
-   - écrit dans le dossier de l'intervention :
-       PHOTOS/<CATEGORIE>_<date>_<xx>.jpg
-       TERRAIN/terrain_<TECHNICIEN>.json  (questionnaire + liste des photos)
+   - connexion par identifiant + mot de passe (comptes créés au bureau)
+   - écrit dans le dossier de l'intervention : PHOTOS/*.jpg et TERRAIN/terrain_<TECH>.json
+   - écrit dans DEMANDES TELEPHONE : demandes créées sur place, requêtes admin, corrections d'infos
    - hors connexion : tout est gardé sur le téléphone et envoyé dès que le réseau revient
    ===================================================================== */
 const CFG = window.RDF_CONFIG || {};
 const DEMO = /[?&]demo=1/.test(location.search) || CFG.clientId === "A_REMPLIR" && /[?&]demo/.test(location.search);
 const SCOPES = ["Files.ReadWrite.All", "Sites.Read.All"];
 const GRAPH = "https://graph.microsoft.com/v1.0";
+const DEM_PATH = CFG.demandesPath || "MESSENT ASSISTANCE/APPLICATION/RECHERCHE DE FUITE/DEMANDES TELEPHONE";
 
-/* ---------- QUESTIONNAIRE (QCM toiture terrasse) ---------- */
-const PHOTO_CATS = [
+/* ---------- compartiments photos ---------- */
+const PHOTO_CATS_RDF = [
   { k: "VUE GENERALE", ic: "🏢", l: "Vue d'ensemble toiture" },
   { k: "INTERIEUR", ic: "💧", l: "Infiltration intérieure" },
-  { k: "EVACUATIONS", ic: "🕳️", l: "Évacuations / trop-plein" },
-  { k: "RELEVES", ic: "🧱", l: "Relevés / acrotères" },
   { k: "DEFAUT", ic: "⚠️", l: "Défaut constaté" },
-  { k: "TEST", ic: "🚿", l: "Test (eau, fumée…)" },
   { k: "REPARATION", ic: "🛠️", l: "Réparation faite" },
   { k: "AUTRE", ic: "📷", l: "Autre" }
 ];
-const CTRL = ["Bon", "Défaut", "Non vu", "Sans objet"];
-const QCM = [
-  { s: "Arrivée sur place", q: [
-    { id: "meteo", t: "un", l: "Météo pendant l'intervention", o: ["Sec", "Humide", "Pluie", "Vent fort", "Gel / neige"] },
-    { id: "pluie48", t: "un", l: "A-t-il plu dans les 48 h avant ?", o: ["Oui", "Non", "Je ne sais pas"] },
-    { id: "rencontre", t: "texte", l: "Personne rencontrée sur place", ph: "Nom, qualité (gardien, occupant…)" },
-    { id: "accesReel", t: "un", l: "Accès à la toiture", o: ["Trappe / escalier", "Depuis un logement", "Échelle", "Nacelle", "Autre"] }
-  ]},
-  { s: "La toiture", q: [
-    { id: "batiment", t: "un", l: "Type de bâtiment", o: ["Maison", "Immeuble logements", "Bureaux / commerce", "Industriel / entrepôt", "Établissement public", "Autre"] },
-    { id: "usage", t: "un", l: "Usage de la terrasse", o: ["Inaccessible", "Technique", "Accessible piétons", "Terrasse privative", "Végétalisée", "Parking"] },
-    { id: "porteur", t: "un", l: "Support (élément porteur)", o: ["Béton", "Bac acier", "Bois / panneaux", "Je ne sais pas"] },
-    { id: "revetement", t: "un", l: "Revêtement d'étanchéité", o: ["Bitume autoprotégé", "Bitume sous protection", "PVC", "EPDM", "TPO / FPO", "Résine / SEL", "Asphalte", "Je ne sais pas"] },
-    { id: "protection", t: "un", l: "Protection", o: ["Aucune / autoprotégée", "Gravillons", "Dalles sur plots", "Dallage / carrelage", "Végétalisation"] },
-    { id: "isolation", t: "un", l: "Isolant sous l'étanchéité ?", o: ["Oui", "Non", "Je ne sais pas"] },
-    { id: "age", t: "un", l: "Âge apparent de l'étanchéité", o: ["Moins de 5 ans", "5 à 15 ans", "15 à 25 ans", "Plus de 25 ans", "Je ne sais pas"] },
-    { id: "etat", t: "un", l: "État général", o: ["Bon", "Moyen", "Mauvais", "Très dégradé"] },
-    { id: "pente", t: "un", l: "Pente", o: ["Plate (eau qui stagne)", "Faible pente", "Pente nette"] },
-    { id: "surface", t: "nombre", l: "Surface approximative (m²)" },
-    { id: "nbEP", t: "nombre", l: "Nombre d'évacuations d'eau pluviale (EP)" },
-    { id: "tropPlein", t: "un", l: "Trop-plein présent ?", o: ["Oui", "Non", "Je ne sais pas"] }
-  ]},
-  { s: "Infiltration à l'intérieur", q: [
-    { id: "vuInt", t: "un", l: "As-tu vu l'infiltration à l'intérieur ?", o: ["Oui", "Non", "Pas d'accès"] },
-    { id: "locInt", t: "plusieurs", l: "Où apparaît l'eau ?", o: ["Plafond (milieu de pièce)", "Plafond en bord de mur", "Angle de pièce", "Sous une descente EP", "Près d'une traversée / équipement", "Mur", "Autour d'une fenêtre", "Autre"] },
-    { id: "quand", t: "plusieurs", l: "Quand l'eau apparaît-elle ?", o: ["À chaque pluie", "Seulement forte pluie", "Pluie + vent", "Après longue pluie", "Sans lien avec la pluie", "Je ne sais pas"] },
-    { id: "traces", t: "plusieurs", l: "Traces constatées", o: ["Auréoles", "Goutte-à-goutte", "Moisissures", "Faux-plafond abîmé", "Peinture cloquée", "Aucune"] },
-    { id: "repere", t: "texte", l: "Repère : où est la fuite par rapport à la toiture ?", ph: "ex. sous l'angle nord-est, à 3 m de l'acrotère…" }
-  ]},
-  { s: "Points de contrôle en toiture", ctrl: true, q: [
-    { id: "c_ep", l: "Évacuations EP (naissances)", a: "Bouchées ? décollées ? platine fissurée ?" },
-    { id: "c_crap", l: "Crapaudines / grilles", a: "Présentes, propres ?" },
-    { id: "c_tp", l: "Trop-plein", a: "Présent, dégagé, bien raccordé ?" },
-    { id: "c_rel", l: "Relevés d'étanchéité", a: "Hauteur ≥ 15 cm au-dessus de la protection ? décollés ?" },
-    { id: "c_tete", l: "Tête de relevé (bande solin, engravure, costière)", a: "Mastic, fixation, protection en haut du relevé" },
-    { id: "c_acro", l: "Acrotère / couvertine", a: "Fissures, joints de couvertine, pente vers l'intérieur" },
-    { id: "c_joints", l: "Joints / recouvrements des lés", a: "Soudures ouvertes, lés qui se soulèvent" },
-    { id: "c_courante", l: "Partie courante", a: "Cloques, plis, fissures, faïençage, perforations" },
-    { id: "c_flache", l: "Stagnation d'eau (flaches)", a: "Zones où l'eau reste après la pluie" },
-    { id: "c_vege", l: "Végétation / mousses / débris", a: "Racines, feuilles, terre" },
-    { id: "c_trav", l: "Traversées (ventilations, crosses, gaines)", a: "Collerettes, manchons, raccords" },
-    { id: "c_lant", l: "Lanterneaux / exutoires / coupoles", a: "Costières, joints, dômes fissurés" },
-    { id: "c_equip", l: "Équipements (clim, VMC, supports)", a: "Plots, pieds posés directement sur la membrane" },
-    { id: "c_dil", l: "Joint de dilatation", a: "Couvre-joint, soufflet, relevés" },
-    { id: "c_seuil", l: "Seuils de porte / porte-fenêtre", a: "Hauteur du relevé sous le seuil" },
-    { id: "c_facade", l: "Murs / façades au-dessus", a: "Fissures, enduit, menuiseries (fuite pas forcément de la toiture)" },
-    { id: "c_gc", l: "Garde-corps / fixations traversantes", a: "Platines, scellements dans l'étanchéité" }
-  ]},
-  { s: "Recherche effectuée", q: [
-    { id: "methodes", t: "plusieurs", l: "Méthodes utilisées", o: ["Visuelle", "Mise en eau / arrosage", "Fumigène", "Gaz traceur", "Colorant", "Humidimètre", "Caméra thermique", "Sondage / ouverture"] },
-    { id: "detailTest", t: "texte", l: "Détail des tests (zone, durée, résultat)", ph: "ex. arrosage EP nord 20 min → eau au plafond après 10 min" }
-  ]},
-  { s: "Conclusion", q: [
-    { id: "trouvee", t: "un", l: "Fuite trouvée ?", o: ["Oui, localisée", "Probable", "Non trouvée"] },
-    { id: "origine", t: "plusieurs", l: "Origine", o: ["Évacuation EP", "Relevé", "Joint / recouvrement", "Membrane percée / fissurée", "Traversée / équipement", "Lanterneau", "Acrotère / couvertine", "Joint de dilatation", "Seuil", "Façade / menuiserie", "Condensation", "Autre"] },
-    { id: "descFuite", t: "texte", l: "Explique en quelques mots", ph: "Ce que tu as vu, pourquoi l'eau passe…" },
-    { id: "reparation", t: "un", l: "Réparation faite sur place", o: ["Aucune", "Provisoire", "Définitive"] },
-    { id: "descRep", t: "texte", l: "Réparation réalisée", ph: "Produit, surface, ce qui a été fait" },
-    { id: "precos", t: "plusieurs", l: "Ce qu'il faudrait faire", o: ["Nettoyage / entretien EP", "Réparation ponctuelle", "Reprise des relevés", "Réfection partielle", "Réfection complète", "Investigation complémentaire", "Voir façade / menuiserie"] },
-    { id: "urgence", t: "un", l: "Urgence des travaux", o: ["Faible", "À prévoir", "Urgent"] },
-    { id: "remarques", t: "texte", l: "Autres remarques", ph: "Tout ce qui peut aider à rédiger le rapport (tu peux dicter avec le micro du clavier)" }
-  ]}
+const PHOTO_CATS_ENT = [
+  { k: "VUE GENERALE", ic: "🏢", l: "Vue d'ensemble" },
+  { k: "AVANT", ic: "⏮️", l: "Avant" },
+  { k: "APRES", ic: "✨", l: "Après" },
+  { k: "DEFAUT", ic: "⚠️", l: "Défauts constatés" },
+  { k: "REPARATION", ic: "🛠️", l: "Réparations faites" },
+  { k: "AUTRE", ic: "📷", l: "Autres" }
 ];
+const PHOTO_CATS_REQ = [
+  { k: "VUE GENERALE", ic: "🏢", l: "Vue d'ensemble" },
+  { k: "DEFAUT", ic: "⚠️", l: "Défaut / problème" },
+  { k: "DEVIS", ic: "📐", l: "Détail pour le devis" },
+  { k: "AUTRE", ic: "📷", l: "Autre" }
+];
+
+/* ---------- QUESTIONNAIRES ---------- */
+const CTRL = ["Bon", "Défaut", "Non vu", "Sans objet"];
+const SEC_ARRIVEE = { s: "Arrivée sur place", q: [
+  { id: "meteo", t: "un", l: "Météo pendant l'intervention", o: ["Sec", "Humide", "Pluie", "Vent fort", "Gel / neige"] },
+  { id: "pluie48", t: "un", l: "A-t-il plu dans les 48 h avant ?", o: ["Oui", "Non", "Je ne sais pas"] },
+  { id: "rencontre", t: "texte", l: "Personne rencontrée sur place", ph: "Nom, qualité (gardien, occupant…)" },
+  { id: "batiment", t: "un", l: "Type de bâtiment", o: ["Maison", "Immeuble logements", "Bureaux / commerce", "Industriel / entrepôt", "Établissement public", "Autre"] },
+  { id: "accesReel", t: "un", l: "Accès à la toiture", o: ["Trappe / escalier", "Depuis un logement", "Échelle", "Nacelle", "Autre"] },
+  { id: "securite", t: "plusieurs", l: "Sécurité en toiture", o: ["Sécurité collective (garde-corps…)", "Sécurité individuelle (ligne de vie, ancrages…)", "Aucune"] }
+]};
+const SEC_TOITURE = { s: "La toiture", q: [
+  { id: "usage", t: "un", l: "Usage de la terrasse", o: ["Inaccessible", "Technique", "Accessible piétons", "Terrasse privative", "Végétalisée", "Parking"] },
+  { id: "porteur", t: "un", l: "Support (élément porteur)", o: ["Béton", "Bac acier", "Bois / panneaux", "Fibrociment", "Je ne sais pas"] },
+  { id: "revetement", t: "un", l: "Revêtement d'étanchéité", o: ["Bitume autoprotégé", "Bitume sous protection", "PVC", "EPDM", "TPO / FPO", "Résine / SEL", "Asphalte", "Bac acier", "Bac sec", "Je ne sais pas"] },
+  { id: "protection", t: "un", l: "Protection", o: ["Aucune / autoprotégée", "Gravillons", "Dalles sur plots", "Dallage / carrelage", "Végétalisation"] },
+  { id: "isolation", t: "un", l: "Isolant sous l'étanchéité ?", o: ["Oui", "Non", "Je ne sais pas"] },
+  { id: "age", t: "un", l: "Âge apparent de l'étanchéité", o: ["Moins de 5 ans", "5 à 15 ans", "15 à 25 ans", "Plus de 25 ans", "Je ne sais pas"] },
+  { id: "etat", t: "un", l: "État général", o: ["Bon", "Moyen", "Mauvais", "Très dégradé"] },
+  { id: "pente", t: "un", l: "Pente", o: ["Plate", "Faible pente", "Pente nette"] },
+  { id: "surface", t: "nombre", l: "Surface approximative (m²)" },
+  { id: "nbEP", t: "nombre", l: "Nombre d'évacuations d'eau pluviale (EP)" },
+  { id: "tropPlein", t: "un", l: "Trop-plein présent ?", o: ["Oui", "Non", "Je ne sais pas"] }
+]};
+const SEC_INFILTRATION = { s: "Infiltration à l'intérieur", q: [
+  { id: "vuInt", t: "un", l: "As-tu vu l'infiltration à l'intérieur ?", o: ["Oui", "Non", "Pas d'accès"] },
+  { id: "locInt", t: "plusieurs", l: "Où apparaît l'eau ?", o: ["Plafond (milieu de pièce)", "Plafond en bord de mur", "Angle de pièce", "Sous une descente EP", "Près d'une traversée / équipement", "Mur", "Autour d'une fenêtre", "Autre"] },
+  { id: "quand", t: "plusieurs", l: "Quand l'eau apparaît-elle ?", o: ["À chaque pluie", "Seulement forte pluie", "Pluie + vent", "Après longue pluie", "Sans lien avec la pluie", "Je ne sais pas"] },
+  { id: "traces", t: "plusieurs", l: "Traces constatées", o: ["Auréoles", "Goutte-à-goutte", "Moisissures", "Faux-plafond abîmé", "Peinture cloquée", "Aucune"] },
+  { id: "repere", t: "texte", l: "Repère : où est la fuite par rapport à la toiture ?", ph: "ex. sous l'angle nord-est, à 3 m de l'acrotère…" }
+]};
+const SEC_CONTROLE = { s: "Points de contrôle en toiture", ctrl: true, q: [
+  { id: "c_ep", l: "Évacuations EP (naissances)", a: "Bouchées ? décollées ? platine fissurée ?" },
+  { id: "c_crap", l: "Crapaudines / grilles", a: "Présentes, propres ?" },
+  { id: "c_tp", l: "Trop-plein", a: "Présent, dégagé, bien raccordé ?" },
+  { id: "c_rel", l: "Relevés d'étanchéité", a: "Hauteur ≥ 15 cm au-dessus de la protection ? décollés ?" },
+  { id: "c_tete", l: "Tête de relevé (bande solin, engravure, costière)", a: "Mastic, fixation, protection en haut du relevé" },
+  { id: "c_acro", l: "Acrotère / couvertine", a: "Fissures, joints de couvertine, pente vers l'intérieur" },
+  { id: "c_joints", l: "Joints / recouvrements des lés", a: "Soudures ouvertes, lés qui se soulèvent" },
+  { id: "c_courante", l: "Partie courante", a: "Cloques, plis, fissures, faïençage, perforations" },
+  { id: "c_flache", l: "Stagnation d'eau (flaches)", a: "Zones où l'eau reste après la pluie" },
+  { id: "c_vege", l: "Végétation / mousses / débris", a: "Racines, feuilles, terre" },
+  { id: "c_trav", l: "Traversées (ventilations, crosses, gaines)", a: "Collerettes, manchons, raccords" },
+  { id: "c_lant", l: "Lanterneaux / exutoires / coupoles", a: "Costières, joints, dômes fissurés" },
+  { id: "c_equip", l: "Équipements (clim, VMC, supports)", a: "Plots, pieds posés directement sur la membrane" },
+  { id: "c_dil", l: "Joint de dilatation", a: "Couvre-joint, soufflet, relevés" },
+  { id: "c_seuil", l: "Seuils de porte / porte-fenêtre", a: "Hauteur du relevé sous le seuil" },
+  { id: "c_facade", l: "Murs / façades au-dessus", a: "Fissures, enduit, menuiseries (fuite pas forcément de la toiture)" },
+  { id: "c_gc", l: "Garde-corps / fixations traversantes", a: "Platines, scellements dans l'étanchéité" }
+]};
+const SEC_RECHERCHE = { s: "Recherche effectuée", q: [
+  { id: "methodes", t: "plusieurs", l: "Méthodes utilisées", o: ["Visuelle", "Mise en eau / arrosage", "Fumigène", "Drone", "Colorant", "Humidimètre", "Caméra thermique", "Sondage / ouverture"] },
+  { id: "detailTest", t: "texte", l: "Détail des tests (zone, durée, résultat)", ph: "ex. arrosage EP nord 20 min → eau au plafond après 10 min" }
+]};
+const SEC_CONCLUSION_RDF = { s: "Conclusion", q: [
+  { id: "trouvee", t: "un", l: "Fuite trouvée ?", o: ["Oui, localisée", "Probable", "Non trouvée"] },
+  { id: "origine", t: "plusieurs", l: "Origine", o: ["Évacuation EP", "Relevé", "Joint / recouvrement", "Membrane percée / fissurée", "Traversée / équipement", "Lanterneau", "Acrotère / couvertine", "Joint de dilatation", "Seuil", "Façade / menuiserie", "Condensation", "Autre"] },
+  { id: "descFuite", t: "texte", l: "Explique en quelques mots", ph: "Ce que tu as vu, pourquoi l'eau passe…" },
+  { id: "reparation", t: "un", l: "Réparation faite sur place", o: ["Aucune", "Provisoire", "Définitive"] },
+  { id: "descRep", t: "texte", l: "Réparation réalisée", ph: "Produit, surface, ce qui a été fait" },
+  { id: "precos", t: "plusieurs", l: "Ce qu'il faudrait faire", o: ["Nettoyage / entretien EP", "Réparation ponctuelle", "Reprise des relevés", "Réfection partielle", "Réfection complète", "Investigation complémentaire", "Voir façade / menuiserie"] },
+  { id: "urgence", t: "un", l: "Urgence des travaux", o: ["Faible", "À prévoir", "Urgent"] },
+  { id: "remarques", t: "texte", l: "Autres remarques", ph: "Tout ce qui peut aider à rédiger le rapport (tu peux dicter avec le micro du clavier)" }
+]};
+const SEC_CONCLUSION_ENT = { s: "Conclusion de l'entretien", q: [
+  { id: "travauxEnt", t: "plusieurs", l: "Travaux d'entretien réalisés", o: ["Nettoyage de la toiture", "Nettoyage des EP / crapaudines", "Débouchage d'EP", "Enlèvement végétation / mousses", "Évacuation des déchets", "Reprise de mastic / solin", "Petite réparation d'étanchéité", "Contrôle des relevés", "Contrôle des équipements"] },
+  { id: "etatApres", t: "un", l: "État de la toiture après l'entretien", o: ["Bon état", "Correct — à surveiller", "Travaux à prévoir", "Travaux urgents"] },
+  { id: "anomalies", t: "texte", l: "Anomalies constatées", ph: "Ce qui ne va pas, où, combien…" },
+  { id: "reparationsEnt", t: "texte", l: "Réparations faites", ph: "Produit, surface, ce qui a été fait" },
+  { id: "precosEnt", t: "plusieurs", l: "Travaux à prévoir", o: ["Aucun", "Réparation ponctuelle", "Reprise des relevés", "Remplacement crapaudines / EP", "Réfection partielle", "Réfection complète", "Mise en sécurité (garde-corps, ligne de vie)", "Devis à établir"] },
+  { id: "urgence", t: "un", l: "Urgence des travaux", o: ["Faible", "À prévoir", "Urgent"] },
+  { id: "prochain", t: "un", l: "Prochain passage conseillé", o: ["Selon le contrat", "Dans 6 mois", "Dans 1 an", "Plus tôt (à préciser)"] },
+  { id: "remarques", t: "texte", l: "Autres remarques", ph: "Tout ce qui peut aider à rédiger le rapport (tu peux dicter avec le micro du clavier)" }
+]};
+const QCM_RDF = [SEC_ARRIVEE, SEC_TOITURE, SEC_INFILTRATION, SEC_CONTROLE, SEC_RECHERCHE, SEC_CONCLUSION_RDF];
+const QCM_ENT = [SEC_ARRIVEE, SEC_TOITURE, SEC_INFILTRATION, SEC_CONTROLE, SEC_CONCLUSION_ENT];
+const typeDe = (d) => d && d.type === "entretien" ? "entretien" : "rdf";
+const qcmDe = (d) => typeDe(d) === "entretien" ? QCM_ENT : QCM_RDF;
+const catsDe = (d) => typeDe(d) === "entretien" ? PHOTO_CATS_ENT : PHOTO_CATS_RDF;
 
 /* ---------- état ---------- */
 let msalApp = null, compte = null, driveId = null;
 let DATA = null;           // donnees_fuites.json
-let MOI = localStorage.getItem("rdf_moi") || "";
-let vueCourante = "accueil", dossierId = null, ongletDossier = "infos";
-let photoCatEnCours = null, photoPointEnCours = null;
+let SESSION = (() => { try { return JSON.parse(localStorage.getItem("rdf_session") || "null"); } catch (e) { return null; } })();
+let MOI = SESSION ? SESSION.nom : "";
+const ADMIN = () => !!(SESSION && SESSION.role === "admin");
+let vueCourante = "accueil", dossierId = null, ongletDossier = "infos", compSel = null;
+let photoCatEnCours = null, jourSel = null, voirTerminees = false, voirTout = false;
 
 const $ = (id) => document.getElementById(id);
-const esc = (s) => (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;");
+const esc = (s) => (s == null ? "" : String(s)).replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;").replace(/"/g, "&quot;").replace(/'/g, "&#39;");
+const js = (s) => String(s).replace(/\\/g, "\\\\").replace(/'/g, "\\'");
 const pad = (n) => (n < 10 ? "0" : "") + n;
 const fmtDate = (iso) => iso ? iso.split("-").reverse().join("/") : "";
 const jour = (iso) => ["dim.", "lun.", "mar.", "mer.", "jeu.", "ven.", "sam."][new Date(iso + "T12:00").getDay()];
-const today = () => { const d = new Date(); return d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate()); };
+const isoDe = (d) => d.getFullYear() + "-" + pad(d.getMonth() + 1) + "-" + pad(d.getDate());
+const today = () => isoDe(new Date());
+const plusJours = (iso, n) => { const d = new Date(iso + "T12:00"); d.setDate(d.getDate() + n); return isoDe(d); };
 const nowISO = () => { const d = new Date(); return today() + "T" + pad(d.getHours()) + ":" + pad(d.getMinutes()) + ":" + pad(d.getSeconds()); };
 const slug = (s) => String(s || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[^A-Z0-9]+/g, "_").replace(/^_|_$/g, "");
 function toast(t, ms) { const el = $("toast"); el.innerHTML = t; el.style.display = "block"; clearTimeout(el._t); el._t = setTimeout(() => el.style.display = "none", ms || 3000); }
+
+/* ---------- empreinte des mots de passe (identique à l'appli bureau) ---------- */
+function sha256(ascii) {
+  function rr(v, a) { return (v >>> a) | (v << (32 - a)); }
+  var mathPow = Math.pow, maxWord = mathPow(2, 32), result = "", words = [], asciiBitLength = ascii.length * 8, i, j;
+  var hash = [], k = [], primeCounter = 0, isComposite = {}, candidate;
+  for (candidate = 2; primeCounter < 64; candidate++) {
+    if (!isComposite[candidate]) { for (i = 0; i < 313; i += candidate) isComposite[i] = candidate; hash[primeCounter] = (mathPow(candidate, .5) * maxWord) | 0; k[primeCounter++] = (mathPow(candidate, 1 / 3) * maxWord) | 0; }
+  }
+  ascii += "\x80";
+  while (ascii.length % 64 - 56) ascii += "\x00";
+  for (i = 0; i < ascii.length; i++) { j = ascii.charCodeAt(i); if (j >> 8) return ""; words[i >> 2] |= j << ((3 - i) % 4) * 8; }
+  words[words.length] = ((asciiBitLength / maxWord) | 0); words[words.length] = (asciiBitLength);
+  for (j = 0; j < words.length;) {
+    var w = words.slice(j, j += 16), oldHash = hash; hash = hash.slice(0, 8);
+    for (i = 0; i < 64; i++) {
+      var w15 = w[i - 15], w2 = w[i - 2], a = hash[0], e = hash[4];
+      var temp1 = hash[7] + (rr(e, 6) ^ rr(e, 11) ^ rr(e, 25)) + ((e & hash[5]) ^ ((~e) & hash[6])) + k[i] + (w[i] = (i < 16) ? w[i] : (w[i - 16] + (rr(w15, 7) ^ rr(w15, 18) ^ (w15 >>> 3)) + w[i - 7] + (rr(w2, 17) ^ rr(w2, 19) ^ (w2 >>> 10))) | 0);
+      var temp2 = (rr(a, 2) ^ rr(a, 13) ^ rr(a, 22)) + ((a & hash[1]) ^ (a & hash[2]) ^ (hash[1] & hash[2]));
+      hash = [(temp1 + temp2) | 0].concat(hash); hash[4] = (hash[4] + temp1) | 0;
+    }
+    for (i = 0; i < 8; i++) hash[i] = (hash[i] + oldHash[i]) | 0;
+  }
+  for (i = 0; i < 8; i++) { for (j = 3; j + 1; j--) { var b = (hash[i] >> (j * 8)) & 255; result += ((b < 16) ? "0" : "") + b.toString(16); } }
+  return result;
+}
+const hashMdp = (sel, mdp) => sha256(unescape(encodeURIComponent(sel + ":" + mdp)));
 
 /* ---------- stockage local (IndexedDB) : file d'envoi + aperçus photos ---------- */
 let db = null;
@@ -259,7 +338,7 @@ async function initAuth() {
   if (!compte) { const a = msalApp.getAllAccounts(); if (a.length) compte = a[0]; }
   return !!compte;
 }
-function connexion() { msalApp.loginRedirect({ scopes: SCOPES, prompt: "select_account" }); }
+function connexionMicrosoft() { msalApp.loginRedirect({ scopes: SCOPES, prompt: "select_account" }); }
 async function jeton() {
   if (DEMO) return "demo";
   try { return (await msalApp.acquireTokenSilent({ scopes: SCOPES, account: compte })).accessToken; }
@@ -295,8 +374,7 @@ async function trouverDrive() {
 const encChemin = (p) => p.split("/").filter(Boolean).map(encodeURIComponent).join("/");
 async function lireFichier(path) {
   const d = await trouverDrive();
-  const r = await graph("/drives/" + d + "/root:/" + encChemin(path) + ":/content", { cache: "no-store" });
-  return r;
+  return graph("/drives/" + d + "/root:/" + encChemin(path) + ":/content", { cache: "no-store" });
 }
 async function ecrireFichier(path, blob, type) {
   const d = await trouverDrive();
@@ -305,17 +383,24 @@ async function ecrireFichier(path, blob, type) {
 
 /* ---------- données du bureau ---------- */
 function demoData() {
-  return { techniciens: ["Kévin MARTIN", "Lucas BERNARD", "Thomas PETIT"], interventions: [
-    { id: "d1", sa: "7326012", date: today(), client: "SDC RÉSIDENCE LES TILLEULS", typeClient: "Agence / syndic", contact: "Mme Durand (Foncia)", tel: "05 49 00 00 00", mail: "", adresse: "12 rue Carnot 86000 POITIERS", ailleurs: true, chantier: "Résidence Les Tilleuls", adChantier: "4 allée des Tilleuls 86180 BUXEROLLES", batiment: "Bât. B", etage: "4e (dernier)", appart: "42", occupant: "Mme Dupont", qualite: "Locataire", telOcc: "06 22 33 44 55", refClient: "OS 2026-145", contactSite: "M. Morel (gardien)", telSite: "06 00 00 00 00", accesInfo: "Clés chez le gardien, trappe au 4e", revetement: "Bitume (SBS / APP)", protection: "Gravillons", usage: "Inaccessible (sauf entretien)", acces: "Trappe / escalier intérieur", surface: "420", niveaux: "R+4", description: "Infiltration au plafond de la chambre du T3 au 4e étage, côté nord, à chaque forte pluie depuis 2 mois.", tech: "Kévin MARTIN", datePrevue: today(), heure: "8h30", urgence: true, programme: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\AGENCES\\FONCIA\\7326012 - RESIDENCE LES TILLEULS" },
-    { id: "d2", sa: "7326013", date: today(), client: "M. et Mme LEROY", tel: "06 11 22 33 44", adresse: "8 impasse des Lilas 86280 SAINT-BENOIT", revetement: "PVC", protection: "Aucune (membrane apparente)", acces: "Échelle nécessaire", surface: "35", description: "Tache au plafond du séjour sous la terrasse.", tech: "Kévin MARTIN", datePrevue: "2026-11-24", heure: "14h", programme: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\PARTICULIERS\\7326013 - LEROY" }
+  const sel1 = "demo1", sel2 = "demo2", j1 = plusJours(today(), 1), jm2 = plusJours(today(), -2);
+  return { techniciens: ["Kévin MARTIN", "Lucas BERNARD", "Alexis BANLIAT"],
+    comptes: [{ nom: "Kévin MARTIN", identifiant: "kevin", sel: sel1, hash: hashMdp(sel1, "1234"), role: "technicien" },
+              { nom: "Alexis BANLIAT", identifiant: "admin", sel: sel2, hash: hashMdp(sel2, "admin"), role: "admin" }],
+    interventions: [
+    { id: "d1", type: "rdf", sa: "7326012", date: today(), client: "SDC RÉSIDENCE LES TILLEULS", typeClient: "Agence / syndic", contact: "Mme Durand (Foncia)", tel: "05 49 00 00 00", adresse: "12 rue Carnot 86000 POITIERS", ailleurs: true, chantier: "Résidence Les Tilleuls", adChantier: "4 allée des Tilleuls 86180 BUXEROLLES", batiment: "Bât. B", etage: "4e (dernier)", appart: "42", occupant: "Mme Dupont", qualite: "Locataire", telOcc: "06 22 33 44 55", contactSite: "M. Morel (gardien)", telSite: "06 00 00 00 00", accesInfo: "Clés chez le gardien, trappe au 4e", note: "Infiltration au plafond de la chambre du T3 au 4e étage, côté nord, à chaque forte pluie depuis 2 mois.", tech: "Kévin MARTIN", datePrevue: today(), heure: "8h30", urgence: true, programme: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\AGENCES\\FONCIA\\7326012 - RESIDENCE LES TILLEULS" },
+    { id: "d2", type: "rdf", sa: "", date: today(), client: "M. et Mme LEROY", tel: "06 11 22 33 44", adresse: "8 impasse des Lilas 86280 SAINT-BENOIT", note: "Tache au plafond du séjour sous la terrasse.", tech: "Kévin MARTIN", datePrevue: j1, heure: "14h", programme: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\PARTICULIERS\\LEROY" },
+    { id: "d3", type: "entretien", sa: "7326020", date: today(), client: "CITYA CIP", typeClient: "Agence / syndic", ailleurs: true, chantier: "Résidence Le Connétable", adChantier: "3 rue de la Cathédrale 86000 POITIERS", adresse: "1 place Leclerc 86000 POITIERS", note: "Entretien annuel : nettoyage des EP, contrôle des relevés.", tech: "Kévin MARTIN", datePrevue: j1, heure: "8h", programme: true, dateApprox: j1, dossier: "SP:MESSENT ASSISTANCE\\2026\\ENTRETIEN\\AGENCES\\CITYA CIP\\7326020 - LE CONNETABLE - ENTRETIEN" },
+    { id: "d4", type: "rdf", sa: "7326001", date: jm2, client: "SCI DU PARC", adresse: "5 rue du Parc 86000 POITIERS", tech: "Kévin MARTIN", datePrevue: jm2, heure: "9h", programme: true, rapport: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\ENTREPRISES\\SCI DU PARC" },
+    { id: "d5", type: "rdf", sa: "", date: today(), client: "M. PETIT", adresse: "2 rue Basse 86000 POITIERS", tech: "Lucas BERNARD", datePrevue: today(), heure: "10h", programme: true, dossier: "SP:MESSENT ASSISTANCE\\2026\\RECHERCHE DE FUITE\\PARTICULIERS\\PETIT" }
   ]};
 }
 async function chargerDonnees(silencieux) {
-  if (DEMO) { DATA = demoData(); return true; }
+  if (DEMO) { DATA = demoData(); nettoyerLocal(); return true; }
   try {
     const r = await lireFichier(CFG.dataPath);
     DATA = await r.json();
-    nettoyerDemandesLocales();
+    nettoyerLocal();
     localStorage.setItem("rdf_data", JSON.stringify(DATA));
     localStorage.setItem("rdf_data_date", nowISO());
     return true;
@@ -326,17 +411,34 @@ async function chargerDonnees(silencieux) {
     return false;
   }
 }
-/* ---------- demandes créées sur ce téléphone (en attente d'intégration par le bureau) ---------- */
-const demandesLocales = () => { try { return JSON.parse(localStorage.getItem("rdf_mes_demandes") || "[]"); } catch (e) { return []; } };
+
+/* ---------- demandes créées sur ce téléphone + corrections d'infos (en attente du bureau) ---------- */
+const lireLS = (k, def) => { try { return JSON.parse(localStorage.getItem(k) || "null") || def; } catch (e) { return def; } };
+const demandesLocales = () => lireLS("rdf_mes_demandes", []);
 const sauverDemandesLocales = (a) => localStorage.setItem("rdf_mes_demandes", JSON.stringify(a));
-function nettoyerDemandesLocales() { if (!DATA) return; const ids = {}; DATA.interventions.forEach((d) => ids[d.id] = 1); sauverDemandesLocales(demandesLocales().filter((d) => !ids[d.id])); }
-function toutesInterventions() { const a = (DATA ? DATA.interventions : []).slice(), ids = {}; a.forEach((d) => ids[d.id] = 1); demandesLocales().forEach((d) => { if (!ids[d.id]) a.push(d); }); return a; }
+const corrections = () => lireLS("rdf_corrections", {});
+const sauverCorrections = (c) => localStorage.setItem("rdf_corrections", JSON.stringify(c));
+function nettoyerLocal() {
+  if (!DATA) return;
+  const ids = {}; DATA.interventions.forEach((d) => ids[d.id] = d);
+  sauverDemandesLocales(demandesLocales().filter((d) => !ids[d.id]));
+  const c = corrections();
+  Object.keys(c).forEach((id) => { const d = ids[id]; if (!d) return;
+    Object.keys(c[id]).forEach((k) => { if (String(d[k] || "").trim() === String(c[id][k] || "").trim()) delete c[id][k]; });
+    if (!Object.keys(c[id]).length) delete c[id]; });
+  sauverCorrections(c);
+}
+function toutesInterventions() {
+  const a = (DATA ? DATA.interventions : []).slice(), ids = {}, c = corrections();
+  a.forEach((d) => ids[d.id] = 1);
+  demandesLocales().forEach((d) => { if (!ids[d.id]) a.push(d); });
+  return a.map((d) => c[d.id] ? Object.assign({}, d, c[d.id]) : d);
+}
 function trouverInter(id) { return toutesInterventions().find((x) => x.id === id); }
-const mesDossiers = () => toutesInterventions().filter((d) => (d.tech === MOI || d.tech2 === MOI) && !d.facture && !d.rapport && d.programme)
-  .sort((a, b) => (a.datePrevue || "9") < (b.datePrevue || "9") ? -1 : 1);
-const dossierPath = (d) => d.dossier && d.dossier.indexOf("SP:") === 0 ? d.dossier.substring(3).replace(/\\/g, "/") : "";
+const dossierPath = (d) => d && d.dossier && d.dossier.indexOf("SP:") === 0 ? d.dossier.substring(3).replace(/\\/g, "/") : "";
 const lieu = (d) => d.ailleurs ? (d.adChantier || d.adresse) : d.adresse;
 const complement = (d) => [d.batiment, d.etage ? "étage " + d.etage : "", d.appart ? "appt/lot " + d.appart : ""].filter(Boolean).join(" · ");
+const nomLieu = (d) => d.ailleurs && d.chantier ? d.chantier : d.client;
 
 /* ---------- état terrain par dossier (sur le téléphone) ---------- */
 const cleEtat = (id) => "rdf_etat_" + id + "_" + slug(MOI);
@@ -345,10 +447,11 @@ function etat(id) {
   return s ? JSON.parse(s) : { reponses: {}, notes: {}, photos: [], etat: "", debut: "", fin: "" };
 }
 function sauverEtat(id, e) { localStorage.setItem(cleEtat(id), JSON.stringify(e)); planifierEnvoiFiche(id); }
+const estTerminee = (d) => etat(d.id).etat === "terminee" || !!d.rapport || !!d.facture;
 
-function synthese(e) {
+function synthese(d, e) {
   const out = [];
-  QCM.forEach((sec) => sec.q.forEach((q) => {
+  qcmDe(d).forEach((sec) => sec.q.forEach((q) => {
     const v = e.reponses[q.id];
     if (sec.ctrl) {
       if (!v) return;
@@ -362,18 +465,15 @@ function synthese(e) {
   return out;
 }
 const envoisFiche = {};
-function planifierEnvoiFiche(id) {
-  clearTimeout(envoisFiche[id]);
-  envoisFiche[id] = setTimeout(() => mettreFicheEnFile(id), 2500);
-}
+function planifierEnvoiFiche(id) { clearTimeout(envoisFiche[id]); envoisFiche[id] = setTimeout(() => mettreFicheEnFile(id), 2500); }
 async function mettreFicheEnFile(id) {
   const d = trouverInter(id); if (!d) return;
   const base = dossierPath(d); if (!base) return;
   const e = etat(id);
-  const fiche = { app: "RDF-MESSENT", version: 1, interventionId: id, sa: d.sa || "", client: d.client, technicien: MOI, etat: e.etat || "en_cours",
+  const fiche = { app: "RDF-MESSENT", version: 2, type: typeDe(d), interventionId: id, sa: d.sa || "", client: d.client, technicien: MOI, etat: e.etat || "en_cours",
     debut: e.debut, fin: e.fin, maj: nowISO(), reponses: e.reponses, notes: e.notes,
-    photos: e.photos.map((p) => ({ fichier: p.fichier, categorie: p.categorie, point: p.point || "", commentaire: p.commentaire || "", date: p.date })),
-    synthese: synthese(e) };
+    photos: e.photos.map((p) => ({ fichier: p.fichier, categorie: p.categorie, cat: p.cat || "", commentaire: p.commentaire || "", date: p.date })),
+    synthese: synthese(d, e) };
   const blob = new Blob([JSON.stringify(fiche, null, 1)], { type: "application/json" });
   await fileAjouter({ path: base + "/TERRAIN/terrain_" + slug(MOI) + ".json", blob, type: "application/json", genre: "fiche", ajout: Date.now() });
   majFile(); traiterFile();
@@ -381,6 +481,7 @@ async function mettreFicheEnFile(id) {
 
 /* ---------- file d'envoi ---------- */
 let envoiEnCours = false;
+const PRIO = { demande: 0, photo: 1, "photo-req": 1, fiche: 2, requete: 3, maj: 3 };
 async function majFile() {
   const l = await fileListe(); const n = l.length, el = $("h-file");
   if (!MOI) { el.style.display = "none"; return; }
@@ -391,12 +492,12 @@ async function majFile() {
 async function traiterFile() {
   if (envoiEnCours) return; envoiEnCours = true;
   try {
-    let l = await fileListe();
-    l.sort((a, b) => (b.genre === "demande") - (a.genre === "demande") || (a.genre === "fiche") - (b.genre === "fiche") || a.ajout - b.ajout);   // photos d'abord, fiche ensuite
+    const l = await fileListe();
+    l.sort((a, b) => ((PRIO[a.genre] ?? 1) - (PRIO[b.genre] ?? 1)) || a.ajout - b.ajout);
     for (const it of l) {
       if (!navigator.onLine && !DEMO) break;
       try {
-        if (DEMO) await new Promise((r) => setTimeout(r, 400));
+        if (DEMO) await new Promise((r) => setTimeout(r, 300));
         else await ecrireFichier(it.path, it.blob, it.type);
         await fileRetirer(it.path);
         if (it.photoId) marquerPhotoEnvoyee(it.photoId);
@@ -407,6 +508,7 @@ async function traiterFile() {
 }
 function marquerPhotoEnvoyee(photoId) {
   const [id] = photoId.split("|");
+  if (id.indexOf("rq") === 0) { const r = lireLS("rdf_rq_brouillon", null); if (r && r.photos) { const p = r.photos.find((x) => x.id === photoId); if (p) { p.envoye = true; localStorage.setItem("rdf_rq_brouillon", JSON.stringify(r)); } } return; }
   const e = etat(id); const p = e.photos.find((x) => x.id === photoId);
   if (p && !p.envoye) { p.envoye = true; localStorage.setItem(cleEtat(id), JSON.stringify(e)); if (vueCourante === "dossier" && ongletDossier === "photos") rendreDossier(); }
 }
@@ -419,10 +521,11 @@ window.addEventListener("online", () => traiterFile());
 setInterval(() => traiterFile(), 30000);
 
 /* ---------- photos ---------- */
-function prendrePhoto(cat, point) { photoCatEnCours = cat; photoPointEnCours = point || ""; $("camera").value = ""; $("camera").click(); }
-function depuisGalerie(cat) { photoCatEnCours = cat; photoPointEnCours = ""; $("galerie").value = ""; $("galerie").click(); }
-$("camera").addEventListener("change", (ev) => traiterPhotos(ev.target.files, true));
-$("galerie").addEventListener("change", (ev) => traiterPhotos(ev.target.files, false));
+let cibleCamera = "dossier";   // "dossier" ou "requete"
+function prendrePhoto(cat, cible) { photoCatEnCours = cat; cibleCamera = cible || "dossier"; $("camera").value = ""; $("camera").click(); }
+function depuisGalerie(cat, cible) { photoCatEnCours = cat; cibleCamera = cible || "dossier"; $("galerie").value = ""; $("galerie").click(); }
+$("camera").addEventListener("change", (ev) => (cibleCamera === "requete" ? rqAjouterPhotos : traiterPhotos)(ev.target.files, true));
+$("galerie").addEventListener("change", (ev) => (cibleCamera === "requete" ? rqAjouterPhotos : traiterPhotos)(ev.target.files, false));
 async function reduire(file) {
   const bmp = await createImageBitmap(file, { imageOrientation: "from-image" });
   const max = 2048, k = Math.min(1, max / Math.max(bmp.width, bmp.height));
@@ -435,22 +538,21 @@ async function reduire(file) {
   const mini = await new Promise((r) => t.toBlob(r, "image/jpeg", 0.7));
   return { big, mini };
 }
+const tampon = () => { const n = new Date(); return n.getFullYear() + pad(n.getMonth() + 1) + pad(n.getDate()) + "_" + pad(n.getHours()) + pad(n.getMinutes()) + pad(n.getSeconds()); };
 async function traiterPhotos(files, demanderComment) {
   if (!files || !files.length) return;
   const d = trouverInter(dossierId); const base = dossierPath(d);
   if (!base) { toast("Ce dossier n'a pas encore de dossier SharePoint : préviens le bureau.", 5000); return; }
-  const e = etat(dossierId);
+  const e = etat(dossierId), cats = catsDe(d), cat = cats.find((c) => c.k === photoCatEnCours) || cats[cats.length - 1];
   if (!e.debut) e.debut = nowISO();
   let dernier = null;
   for (const f of files) {
     try {
       const { big, mini } = await reduire(f);
-      const n = new Date(), stamp = n.getFullYear() + pad(n.getMonth() + 1) + pad(n.getDate()) + "_" + pad(n.getHours()) + pad(n.getMinutes()) + pad(n.getSeconds());
-      const cat = photoPointEnCours ? "CONTROLE_" + slug(photoPointEnCours).substring(0, 30) : photoCatEnCours;
-      const fichier = slug(cat) + "_" + stamp + "_" + slug(MOI).substring(0, 3) + Math.floor(Math.random() * 90 + 10) + ".jpg";
+      const fichier = slug(cat.k) + "_" + tampon() + "_" + slug(MOI).substring(0, 3) + Math.floor(Math.random() * 90 + 10) + ".jpg";
       const photoId = dossierId + "|" + fichier;
       await apercuPut(photoId, mini);
-      const p = { id: photoId, fichier, categorie: photoPointEnCours ? "Contrôle : " + photoPointEnCours : (PHOTO_CATS.find((c) => c.k === photoCatEnCours) || {}).l || photoCatEnCours, point: photoPointEnCours, commentaire: "", date: nowISO(), envoye: false };
+      const p = { id: photoId, fichier, cat: cat.k, categorie: cat.l, commentaire: "", date: nowISO(), envoye: false };
       e.photos.push(p); dernier = p;
       await fileAjouter({ path: base + "/PHOTOS/" + fichier, blob: big, type: "image/jpeg", genre: "photo", photoId, ajout: Date.now() });
     } catch (err) { console.error(err); toast("Photo illisible : " + esc(err.message), 4000); }
@@ -458,24 +560,34 @@ async function traiterPhotos(files, demanderComment) {
   sauverEtat(dossierId, e); majFile(); traiterFile();
   rendreDossier();
   if (demanderComment && dernier) ouvrirPhoto(dernier.id, true);
-  else toast(files.length + " photo(s) ajoutée(s) ✓");
+  else toast(files.length + " photo(s) rangée(s) dans « " + esc(cat.l) + " » ✓");
 }
+const catDePhoto = (d, p) => { const cats = catsDe(d); return cats.find((c) => c.k === p.cat) || cats.find((c) => c.l === p.categorie) || cats[cats.length - 1]; };
 async function ouvrirPhoto(photoId, nouvelle) {
-  const e = etat(dossierId); const p = e.photos.find((x) => x.id === photoId); if (!p) return;
+  const d = trouverInter(dossierId), e = etat(dossierId); const p = e.photos.find((x) => x.id === photoId); if (!p) return;
   const a = await apercuGet(photoId); const url = a ? URL.createObjectURL(a.blob) : "";
+  const cats = catsDe(d), actuel = catDePhoto(d, p);
   $("modal-bx").innerHTML = (url ? "<img src='" + url + "'>" : "") +
-    "<div style='margin:10px 0 6px;font-weight:700'>" + esc(p.categorie) + "</div>" +
+    "<div style='margin:10px 0 6px;font-weight:700'>" + actuel.ic + " " + esc(actuel.l) + "</div>" +
     "<textarea id='m-com' placeholder='Commentaire (facultatif) : ce que montre la photo, où…'>" + esc(p.commentaire) + "</textarea>" +
-    "<button class='btn vert' onclick=\"enregistrerCommentaire('" + photoId + "')\">" + (nouvelle ? "✓ OK" : "Enregistrer") + "</button>" +
-    (nouvelle ? "<button class='btn' onclick=\"enregistrerCommentaire('" + photoId + "', true)\">📷 Photo suivante</button>" : "") +
-    "<button class='btn gris' onclick=\"supprimerPhoto('" + photoId + "')\">🗑 Supprimer la photo</button>";
+    "<div class='mini' style='margin:10px 0 6px'>📂 Ranger dans un autre compartiment :</div><div class='chips'>" +
+    cats.map((c) => "<button class='chip" + (c.k === actuel.k ? " sel" : "") + "' onclick=\"rangerPhoto('" + js(photoId) + "','" + c.k + "')\">" + c.ic + " " + esc(c.l) + "</button>").join("") + "</div>" +
+    "<button class='btn vert' onclick=\"enregistrerCommentaire('" + js(photoId) + "')\">" + (nouvelle ? "✓ OK" : "Enregistrer") + "</button>" +
+    (nouvelle ? "<button class='btn' onclick=\"enregistrerCommentaire('" + js(photoId) + "', true)\">📷 Photo suivante</button>" : "") +
+    "<button class='btn gris' onclick=\"supprimerPhoto('" + js(photoId) + "')\">🗑 Supprimer la photo</button>";
   $("modal").style.display = "flex";
+}
+function rangerPhoto(photoId, k) {
+  const d = trouverInter(dossierId), e = etat(dossierId); const p = e.photos.find((x) => x.id === photoId); if (!p) return;
+  const c = catsDe(d).find((x) => x.k === k); p.cat = c.k; p.categorie = c.l;
+  if ($("m-com")) p.commentaire = $("m-com").value.trim();
+  sauverEtat(dossierId, e); fermerModal(); rendreDossier(); toast("Photo rangée dans « " + esc(c.l) + " »");
 }
 function enregistrerCommentaire(photoId, encore) {
   const e = etat(dossierId); const p = e.photos.find((x) => x.id === photoId);
   if (p) { p.commentaire = $("m-com").value.trim(); sauverEtat(dossierId, e); }
   fermerModal(); rendreDossier();
-  if (encore) prendrePhoto(photoCatEnCours, photoPointEnCours);
+  if (encore) prendrePhoto(photoCatEnCours);
 }
 async function supprimerPhoto(photoId) {
   if (!confirm("Supprimer cette photo ?")) return;
@@ -493,67 +605,144 @@ function titre(t, s, retourVisible) {
   $("h-titre").innerHTML = esc(t) + (s ? "<div class='s'>" + esc(s) + "</div>" : "");
   $("h-retour").style.display = retourVisible ? "" : "none";
 }
+function aller(v) { vueCourante = v; rendre(); window.scrollTo(0, 0); }
 function retour() {
-  if (vueCourante === "nouvelle") { if (ND.etape > 1 && ND.etape < 6) { ND.etape--; rendre(); } else { vueCourante = "liste"; rendre(); } return; }
-  if (vueCourante === "dossier") { vueCourante = "liste"; rendre(); }
-  else if (vueCourante === "liste") { vueCourante = "nom"; rendre(); }
+  if (vueCourante === "nouvelle") { if (ND && ND.etape > 1 && ND.etape < 6) { ND.etape--; rendre(); } else aller("planning"); return; }
+  if (vueCourante === "dossier" && ongletDossier === "photos" && compSel) { compSel = null; rendreDossier(); return; }
+  if (vueCourante === "corriger") { aller("dossier"); return; }
+  if (vueCourante === "dossier" || vueCourante === "requete") aller("planning");
 }
-window.addEventListener("popstate", () => { if (vueCourante === "dossier" || vueCourante === "nouvelle") { vueCourante = "liste"; rendre(); } });
+window.addEventListener("popstate", () => { if (["dossier", "nouvelle", "requete", "corriger"].indexOf(vueCourante) >= 0) retour(); });
 function afficherErreur(html) { $("vue").innerHTML = "<div class='carte'><div class='alerte r'>" + html + "</div><button class='btn' onclick='location.reload()'>Réessayer</button></div>"; }
 
 function rendre() {
   $("onglets").style.display = vueCourante === "dossier" ? "flex" : "none";
-  if (vueCourante === "connexion") return rendreConnexion();
+  if (vueCourante === "connexion") return rendreConnexionMicrosoft();
+  if (vueCourante === "login") return rendreLogin();
   if (vueCourante === "nom") return rendreNom();
-  if (vueCourante === "liste") return rendreListe();
+  if (vueCourante === "planning") return rendrePlanning();
   if (vueCourante === "dossier") return rendreDossier();
   if (vueCourante === "nouvelle") return rendreNouvelle();
+  if (vueCourante === "requete") return rendreRequete();
+  if (vueCourante === "corriger") return rendreCorriger();
 }
-function rendreConnexion() {
+function rendreConnexionMicrosoft() {
   titre("Recherche de fuite", "MESSENT", false);
-  $("vue").innerHTML = "<div class='carte centre'><div style='font-size:54px'>💧</div><h2>Recherche de fuite</h2><p class='mini'>Connecte-toi une seule fois avec ton compte Microsoft MESSENT (le même que pour le SharePoint).</p><button class='btn' onclick='connexion()'>Se connecter</button></div>";
+  $("vue").innerHTML = "<div class='carte centre'><div style='font-size:54px'>💧</div><h2>Recherche de fuite & entretien</h2><p class='mini'>Étape 1 : connecte ce téléphone au SharePoint avec le compte Microsoft MESSENT (une seule fois).</p><button class='btn' onclick='connexionMicrosoft()'>Se connecter à Microsoft</button></div>";
 }
+
+/* ---------- identifiant + mot de passe ---------- */
+const comptesDispo = () => (DATA && DATA.comptes) || [];
+function rendreLogin() {
+  titre("Connexion", "MESSENT — Recherche de fuite & entretien", false);
+  $("vue").innerHTML = "<div class='carte'><div class='centre' style='font-size:54px'>🔐</div><h2 class='centre'>Identifie-toi</h2>" +
+    "<div class='champ'><label>Identifiant</label><input type='text' id='lg-id' autocomplete='username' autocapitalize='none' autocorrect='off' value='" + esc(localStorage.getItem("rdf_dernier_id") || "") + "'></div>" +
+    "<div class='champ'><label>Mot de passe</label><input type='password' id='lg-mdp' autocomplete='current-password' onkeydown=\"if(event.key==='Enter')seConnecter()\"></div>" +
+    "<button class='btn vert' onclick='seConnecter()'>Se connecter</button>" +
+    "<div class='mini centre'>Identifiant et mot de passe donnés par le bureau.</div></div>" +
+    (compte ? "<div class='mini centre'>Téléphone relié au SharePoint : " + esc(compte.username) + "</div>" : "");
+}
+function seConnecter() {
+  const id = $("lg-id").value.trim().toLowerCase().replace(/\s+/g, ""), mdp = $("lg-mdp").value;
+  const c = comptesDispo().find((x) => x.identifiant === id);
+  if (!c || hashMdp(c.sel, mdp) !== c.hash) { toast("Identifiant ou mot de passe incorrect.", 3500); $("lg-mdp").value = ""; return; }
+  SESSION = { identifiant: c.identifiant, nom: c.nom, role: c.role || "technicien", hash: c.hash };
+  localStorage.setItem("rdf_session", JSON.stringify(SESSION)); localStorage.setItem("rdf_dernier_id", c.identifiant);
+  MOI = c.nom; jourSel = today(); aller("planning"); majFile(); traiterFile();
+}
+function deconnexion() {
+  if (!confirm("Se déconnecter de ce téléphone ?")) return;
+  SESSION = null; MOI = ""; localStorage.removeItem("rdf_session"); majFile(); aller(comptesDispo().length ? "login" : "nom");
+}
+/* vérifie que le compte existe toujours avec le même mot de passe */
+function verifierSession() {
+  const comptes = comptesDispo();
+  if (!SESSION) return false;
+  if (SESSION.legacy) { if (comptes.length) { SESSION = null; localStorage.removeItem("rdf_session"); return false; } return DATA.techniciens.indexOf(SESSION.nom) >= 0; }
+  const c = comptes.find((x) => x.identifiant === SESSION.identifiant);
+  if (!c || c.hash !== SESSION.hash) { SESSION = null; localStorage.removeItem("rdf_session"); toast("Ton accès a changé : reconnecte-toi.", 4000); return false; }
+  SESSION.nom = c.nom; SESSION.role = c.role || "technicien"; localStorage.setItem("rdf_session", JSON.stringify(SESSION)); MOI = c.nom;
+  return true;
+}
+/* ancien mode (aucun compte créé au bureau) : on choisit son nom */
 function rendreNom() {
   titre("Qui es-tu ?", "Choisis ton nom", false);
   const t = (DATA && DATA.techniciens) || [];
-  $("vue").innerHTML = "<div class='carte'><h2>👷 Choisis ton nom</h2>" + (t.length ? t.map((n) => "<button class='nom' onclick=\"choisirNom('" + esc(n).replace(/'/g, "\\'") + "')\">" + esc(n) + "</button>").join("") : "<div class='alerte'>Aucun technicien enregistré : le bureau doit les ajouter dans l'appli (⚙️ Paramètres).</div>") + "</div>" +
-    (compte ? "<div class='mini centre'>Connecté : " + esc(compte.username) + "</div>" : "");
+  $("vue").innerHTML = "<div class='carte'><h2>👷 Choisis ton nom</h2><div class='alerte'>Le bureau n'a pas encore créé les identifiants : en attendant, choisis ton nom.</div>" + (t.length ? t.map((n) => "<button class='nom' onclick=\"choisirNom('" + js(n) + "')\">" + esc(n) + "</button>").join("") : "<div class='alerte'>Aucun technicien enregistré.</div>") + "</div>";
 }
-function choisirNom(n) { MOI = n; localStorage.setItem("rdf_moi", n); vueCourante = "liste"; rendre(); majFile(); }
-async function actualiser() { toast("Mise à jour…", 1500); await chargerDonnees(); rendre(); traiterFile(); }
-function rendreListe() {
-  titre(MOI, "Mes recherches de fuite", true);
-  const l = mesDossiers();
-  let h = "<button class='gros' onclick='nouvelleDemande()'>🚨 Nouvelle recherche de fuite<small>Une urgence ? Crée la demande toi-même en 1 minute</small></button>" +
-    "<button class='btn gris pt' onclick='actualiser()'>🔄 Actualiser</button><button class='btn gris pt' onclick=\"vueCourante='nom';rendre()\">👤 Changer de nom</button>";
-  const env = demandesLocales().filter((d) => d.creePar === MOI && !d.tech);
-  if (env.length) h += "<h3>📨 Envoyées au bureau</h3>" + env.map((d) => "<div class='attente'><b>" + esc(d.ailleurs && d.chantier ? d.chantier : d.client) + "</b><div class='mini'>📍 " + esc(lieu(d)) + " · le " + fmtDate(d.date) + "</div><div class='mini'>⏳ le bureau va la programmer</div></div>").join("");
-  if (!l.length) h += "<div class='carte centre'><div style='font-size:44px'>✅</div><p>Aucune recherche de fuite programmée pour toi.</p></div>";
-  l.forEach((d) => {
-    const e = etat(d.id), n = e.photos.length, fini = e.etat === "terminee";
-    const auj = d.datePrevue === today(), passe = d.datePrevue && d.datePrevue < today();
-    h += "<a class='dossier" + (d.urgence ? " urg" : "") + "' onclick=\"ouvrirDossier('" + d.id + "')\">" +
-      "<div class='d'>" + (d.datePrevue ? (auj ? "AUJOURD'HUI" : jour(d.datePrevue) + " " + fmtDate(d.datePrevue)) + (d.heure ? " · " + esc(d.heure) : "") : "Date à définir") + (d.sa ? " · SA " + esc(d.sa) : "") + "</div>" +
-      "<div class='c'>" + esc(d.ailleurs && d.chantier ? d.chantier : d.client) + "</div>" +
-      "<div class='mini'>📍 " + esc(lieu(d)) + (complement(d) ? " — " + esc(complement(d)) : "") + "</div>" + (d.occupant ? "<div class='mini'>🏠 " + esc(d.occupant) + "</div>" : "") +
-      (d.urgence ? "<span class='badge r'>URGENT</span>" : "") + (d.depuisTel && d.aCompleter !== false ? "<span class='badge o'>📱 créée sur place</span>" : "") + (d.revetement && d.revetement !== "Inconnu" ? "<span class='badge'>" + esc(d.revetement) + "</span>" : "") +
-      (fini ? "<span class='badge v'>✅ terminée</span>" : n ? "<span class='badge o'>⏳ commencée · " + n + " 📷</span>" : (passe ? "<span class='badge r'>en retard</span>" : "")) +
-      "</a>";
+function choisirNom(n) { SESSION = { nom: n, role: "technicien", legacy: true }; localStorage.setItem("rdf_session", JSON.stringify(SESSION)); MOI = n; jourSel = today(); aller("planning"); majFile(); }
+async function actualiser() { toast("Mise à jour…", 1500); await chargerDonnees(); if (!verifierSession()) { aller(comptesDispo().length ? "login" : "nom"); return; } rendre(); traiterFile(); }
+
+/* ---------- PLANNING du technicien : J-7 → J+7 ---------- */
+function mesMissions() {
+  return toutesInterventions().filter((d) => {
+    if (d.facture) return false;
+    const pourMoi = (voirTout && ADMIN()) ? !!(d.tech || d.tech2) : (d.tech === MOI || d.tech2 === MOI);
+    if (!pourMoi) return false;
+    return d.programme || (typeDe(d) === "rdf" && !d.datePrevue);
   });
-  $("vue").innerHTML = h;
 }
-function ouvrirDossier(id) { dossierId = id; ongletDossier = "infos"; vueCourante = "dossier"; history.pushState({}, ""); rendre(); window.scrollTo(0, 0); }
-function choisirOnglet(o) { ongletDossier = o; rendreDossier(); window.scrollTo(0, 0); }
+const tri = (a, b) => (a.heure || "99").localeCompare(b.heure || "99", "fr", { numeric: true });
+function carteMission(d, attenue) {
+  const e = etat(d.id), n = e.photos.length, fini = estTerminee(d), ent = typeDe(d) === "entretien";
+  return "<a class='dossier" + (d.urgence && !fini ? " urg" : "") + (ent ? " ent" : "") + (attenue ? " fini" : "") + "' onclick=\"ouvrirDossier('" + js(d.id) + "')\">" +
+    "<div class='d'>" + (ent ? "🧹 Entretien" : "🔍 Recherche de fuite") + (d.heure ? " · " + esc(d.heure) : "") + (d.datePrevue && d.datePrevue !== jourSel ? " · " + jour(d.datePrevue) + " " + fmtDate(d.datePrevue) : "") + (d.sa ? " · SA " + esc(d.sa) : "") + "</div>" +
+    "<div class='c'>" + esc(nomLieu(d)) + "</div>" +
+    "<div class='mini'>📍 " + esc(lieu(d)) + (complement(d) ? " — " + esc(complement(d)) : "") + "</div>" + (d.occupant ? "<div class='mini'>🏠 " + esc(d.occupant) + "</div>" : "") +
+    ((voirTout && ADMIN()) ? "<div class='mini'>👷 " + esc(d.tech) + (d.tech2 ? " + " + esc(d.tech2) : "") + "</div>" : "") +
+    (d.urgence && !fini ? "<span class='badge r'>URGENT</span>" : "") + (d.depuisTel && d.aCompleter !== false ? "<span class='badge o'>📱 créée sur place</span>" : "") +
+    (fini ? "<span class='badge v'>✅ terminée</span>" : n ? "<span class='badge o'>⏳ commencée · " + n + " 📷</span>" : "") +
+    "</a>";
+}
+function rendrePlanning() {
+  if (!jourSel) jourSel = today();
+  titre(MOI, ADMIN() ? "⭐ Admin — planning" : "Mon planning", false);
+  const auj = today(), toutes = mesMissions();
+  let h = "<button class='gros' onclick='nouvelleDemande()'>🚨 Nouvelle recherche de fuite<small>Une urgence ? Crée la demande toi-même en 1 minute</small></button>";
+  if (ADMIN()) h += "<button class='gros bleu' onclick='nouvelleRequete()'>📝 Nouvelle requête pour l'assistance<small>Infos client, photos, notes pour le devis…</small></button>";
+  h += "<div class='barre'><button class='btn gris pt' onclick='actualiser()'>🔄 Actualiser</button>" + (ADMIN() ? "<button class='btn gris pt' onclick='voirTout=!voirTout;rendre()'>" + (voirTout ? "👤 Mes missions" : "👥 Toutes les équipes") + "</button>" : "") + "<button class='btn gris pt' onclick='deconnexion()'>🚪 Déconnexion</button></div>";
+  /* bandeau des jours */
+  h += "<div class='jours' id='jours'>";
+  for (let i = -7; i <= 7; i++) {
+    const j = plusJours(auj, i), l = toutes.filter((d) => d.datePrevue === j), reste = l.filter((d) => !estTerminee(d)).length;
+    h += "<button id='j-" + j + "' class='jr" + (j === jourSel ? " sel" : "") + (j === auj ? " auj" : "") + (j < auj ? " passe" : "") + "' onclick=\"jourSel='" + j + "';voirTerminees=false;rendre()\">" +
+      "<span>" + jour(j) + "</span><b>" + parseInt(j.substring(8), 10) + "</b><i>" + (l.length ? (reste ? reste : "✓") : "") + "</i></button>";
+  }
+  h += "</div><div class='mini centre' style='margin:-4px 0 10px'>" + (jourSel === auj ? "Aujourd'hui" : jour(jourSel) + " " + fmtDate(jourSel)) + " · " + (jourSel !== auj ? "<a class='lien' onclick=\"jourSel='" + auj + "';rendre()\">revenir à aujourd'hui</a>" : "fais glisser pour voir la semaine passée / suivante") + "</div>";
+  if (jourSel === auj) {
+    const retard = toutes.filter((d) => d.datePrevue && d.datePrevue < auj && !estTerminee(d)).sort((a, b) => a.datePrevue < b.datePrevue ? -1 : 1);
+    const sansDate = toutes.filter((d) => !d.datePrevue && !estTerminee(d));
+    if (retard.length) h += "<h3>⚠️ En retard</h3>" + retard.map((d) => carteMission(d)).join("");
+    if (sansDate.length) h += "<h3>📌 Date à définir</h3>" + sansDate.map((d) => carteMission(d)).join("");
+  }
+  const duJour = toutes.filter((d) => d.datePrevue === jourSel).sort(tri);
+  const aFaire = duJour.filter((d) => !estTerminee(d)), finies = duJour.filter((d) => estTerminee(d));
+  h += "<h3>" + (jourSel === auj ? "📅 Aujourd'hui" : "📅 " + jour(jourSel) + " " + fmtDate(jourSel)) + "</h3>";
+  if (!aFaire.length) h += "<div class='carte centre mini'>" + (finies.length ? "✅ Tout est terminé pour ce jour." : "Aucune mission ce jour-là.") + "</div>";
+  h += aFaire.map((d) => carteMission(d)).join("");
+  if (finies.length) {
+    h += "<button class='btn gris pt' onclick='voirTerminees=!voirTerminees;rendre()'>" + (voirTerminees ? "▾" : "▸") + " ✅ Terminées (" + finies.length + ")</button>";
+    if (voirTerminees) h += finies.map((d) => carteMission(d, true)).join("");
+  }
+  const env = demandesLocales().filter((d) => d.creePar === MOI && !d.tech);
+  if (env.length) h += "<h3>📨 Demandes envoyées au bureau</h3>" + env.map((d) => "<div class='attente'><b>" + esc(nomLieu(d)) + "</b><div class='mini'>📍 " + esc(lieu(d)) + " · le " + fmtDate(d.date) + "</div><div class='mini'>⏳ le bureau va la programmer</div></div>").join("");
+  const rqs = lireLS("rdf_mes_requetes", []).slice(-5).reverse();
+  if (ADMIN() && rqs.length) h += "<h3>📝 Mes dernières requêtes</h3>" + rqs.map((r) => "<div class='attente'><b>" + esc(r.client || "Client à compléter") + "</b><div class='mini'>" + (r.type === "entretien" ? "🧹 Entretien" : "🔍 Recherche de fuite") + " · " + fmtDate((r.date || "").substring(0, 10)) + (r.devisAFaire ? " · 📄 devis à faire" : "") + "</div></div>").join("");
+  $("vue").innerHTML = h;
+  const b = $("j-" + jourSel); if (b) b.scrollIntoView({ inline: "center", block: "nearest" });
+}
+function ouvrirDossier(id) { dossierId = id; ongletDossier = "infos"; compSel = null; vueCourante = "dossier"; history.pushState({}, ""); rendre(); window.scrollTo(0, 0); }
+function choisirOnglet(o) { ongletDossier = o; compSel = null; rendreDossier(); window.scrollTo(0, 0); }
 
 function rendreDossier() {
-  const d = trouverInter(dossierId); if (!d) { vueCourante = "liste"; return rendre(); }
+  const d = trouverInter(dossierId); if (!d) { return aller("planning"); }
   const e = etat(d.id);
-  titre(d.ailleurs && d.chantier ? d.chantier : d.client, (d.sa ? "SA " + d.sa + " · " : "") + (d.datePrevue ? fmtDate(d.datePrevue) : ""), true);
+  titre(nomLieu(d), (typeDe(d) === "entretien" ? "🧹 Entretien · " : "🔍 ") + (d.sa ? "SA " + d.sa + " · " : "") + (d.datePrevue ? fmtDate(d.datePrevue) : ""), true);
   const ong = [["infos", "📋", "Infos"], ["qcm", "✅", "Questions"], ["photos", "📷", "Photos"], ["fin", "🏁", "Terminer"]];
   $("onglets").innerHTML = ong.map((o) => "<button class='" + (ongletDossier === o[0] ? "actif" : "") + "' onclick=\"choisirOnglet('" + o[0] + "')\"><b>" + o[1] + "</b>" + o[2] + (o[0] === "photos" && e.photos.length ? " (" + e.photos.length + ")" : "") + "</button>").join("");
   if (ongletDossier === "infos") $("vue").innerHTML = htmlInfos(d);
   else if (ongletDossier === "qcm") $("vue").innerHTML = htmlQcm(d, e);
-  else if (ongletDossier === "photos") { $("vue").innerHTML = htmlPhotos(d, e); chargerApercus(e); }
+  else if (ongletDossier === "photos") { $("vue").innerHTML = htmlPhotos(d, e); chargerApercus(); }
   else $("vue").innerHTML = htmlFin(d, e);
 }
 function ligne(l, v) { return v ? "<div class='info'><div class='l'>" + l + "</div><div class='v'>" + v + "</div></div>" : ""; }
@@ -562,33 +751,69 @@ function htmlInfos(d) {
   const adr = lieu(d) || "";
   const maps = "https://www.google.com/maps/search/?api=1&query=" + encodeURIComponent(adr);
   const waze = "https://waze.com/ul?q=" + encodeURIComponent(adr) + "&navigate=yes";
+  const corr = corrections()[d.id];
   let h = "";
   if (!dossierPath(d)) h += "<div class='alerte r'>⚠ Le bureau n'a pas encore créé le dossier SharePoint : les photos ne pourront pas être envoyées.</div>";
-  h += "<div class='carte'><h2>📍 Lieu</h2><div style='font-size:18px;font-weight:700'>" + esc(d.ailleurs && d.chantier ? d.chantier : d.client) + "</div><div style='margin:4px 0 4px'>" + esc(adr) + "</div>" + (complement(d) ? "<div style='font-weight:700;color:#2b57a0;margin-bottom:10px'>🏢 " + esc(complement(d)) + "</div>" : "<div style='height:6px'></div>") +
+  if (corr) h += "<div class='alerte'>✏️ Tes corrections sont envoyées au bureau (" + Object.keys(corr).length + " info(s)).</div>";
+  h += "<div class='carte'><h2>📍 Lieu</h2><div style='font-size:18px;font-weight:700'>" + esc(nomLieu(d)) + "</div><div style='margin:4px 0 4px'>" + esc(adr) + "</div>" + (complement(d) ? "<div style='font-weight:700;color:#2b57a0;margin-bottom:10px'>🏢 " + esc(complement(d)) + "</div>" : "<div style='height:6px'></div>") +
     "<a class='btn pt' href='" + waze + "' target='_blank'>🚗 Waze</a><a class='btn pt gris' href='" + maps + "' target='_blank'>🗺️ Google Maps</a>" +
-    ligne("Accès / clés / codes", esc(d.accesInfo)) + ligne("Accès toiture", esc(d.acces)) + "</div>";
+    ligne("Accès / clés / codes", esc(d.accesInfo)) + "</div>";
   h += "<div class='carte'><h2>👤 Contacts</h2>" + ligne("Rendez-vous sur place", esc(d.contactSite) + (d.telSite ? "<br>" + tel(d.telSite) : "")) +
-    ligne("Occupant (subit la fuite)", d.occupant ? esc(d.occupant) + (d.qualite ? " <span class='mini'>(" + esc(d.qualite) + ")</span>" : "") + (d.telOcc ? "<br>" + tel(d.telOcc) : "") : "") +
+    ligne("Occupant", d.occupant ? esc(d.occupant) + (d.qualite ? " <span class='mini'>(" + esc(d.qualite) + ")</span>" : "") + (d.telOcc ? "<br>" + tel(d.telOcc) : "") : "") +
     ligne("Propriétaire", esc(d.proprio)) + ligne("Conseil syndical", esc(d.cs)) +
     ligne(d.ailleurs ? "Donneur d'ordre" : "Client", esc(d.client) + (d.typeClient ? " <span class='mini'>(" + esc(d.typeClient) + ")</span>" : "") + (d.contact ? "<br>" + esc(d.contact) : "") + (d.tel ? "<br>" + tel(d.tel) : "")) +
     ligne("Réf. client / OS", esc(d.refClient)) + "</div>";
-  h += "<div class='carte'><h2>💧 La fuite</h2><div style='white-space:pre-wrap;font-size:17px'>" + esc(d.description || d.note || "—") + "</div>" +
-    ligne("Revêtement", esc(d.revetement)) + ligne("Protection", esc(d.protection)) + ligne("Usage", esc(d.usage)) + ligne("Surface", d.surface ? esc(d.surface) + " m²" : "") + ligne("Hauteur", esc(d.niveaux)) + "</div>";
+  h += "<div class='carte'><h2>" + (typeDe(d) === "entretien" ? "🧹 L'entretien" : "💧 La fuite") + "</h2><div style='white-space:pre-wrap;font-size:17px'>" + esc(d.description || d.note || "—") + "</div>" +
+    ligne("Précisions", esc(d.precisions)) + "</div>";
   h += "<div class='carte'><h2>🗓️ Intervention</h2>" + ligne("Date", d.datePrevue ? jour(d.datePrevue) + " " + fmtDate(d.datePrevue) + " " + esc(d.heure || "") : "à définir") + ligne("Technicien(s)", esc(d.tech) + (d.tech2 ? " + " + esc(d.tech2) : "")) + ligne("N° SA", esc(d.sa)) + "</div>";
+  h += "<button class='btn gris' onclick=\"aller('corriger')\">✏️ Corriger / préciser les infos</button>";
   h += "<button class='btn vert' onclick=\"choisirOnglet('qcm')\">Commencer le questionnaire ›</button>";
   return h;
 }
-function progression(e) {
+
+/* ---------- corriger les infos sur place ---------- */
+const CORR_CHAMPS = [
+  ["client", "Client / donneur d'ordre"], ["contact", "Contact (gestionnaire)"], ["tel", "Téléphone du client", "tel"], ["mail", "Mail du client", "email"],
+  ["adresse", "Adresse du client"], ["chantier", "Résidence / bâtiment"], ["adChantier", "Adresse de l'intervention"],
+  ["batiment", "Bâtiment / escalier"], ["etage", "Étage"], ["appart", "Appartement / lot"],
+  ["occupant", "Occupant"], ["telOcc", "Tél. de l'occupant", "tel"], ["contactSite", "Contact sur place"], ["telSite", "Tél. sur place", "tel"],
+  ["accesInfo", "Accès / clés / codes"], ["precisions", "Précisions (ce que tu as appris sur place)", "zone"]
+];
+function rendreCorriger() {
+  const d = trouverInter(dossierId); if (!d) return aller("planning");
+  titre("Corriger les infos", nomLieu(d), true);
+  $("onglets").style.display = "none";
+  let h = "<div class='carte'><div class='mini' style='margin-bottom:12px'>Corrige une faute ou ajoute ce que tu as appris sur place. Le bureau reçoit tes corrections.</div>";
+  CORR_CHAMPS.forEach((c) => {
+    h += "<div class='champ'><label>" + esc(c[1]) + "</label>" + (c[2] === "zone" ? "<textarea id='cr-" + c[0] + "'>" + esc(d[c[0]] || "") + "</textarea>" :
+      "<input type='" + (c[2] === "tel" ? "tel" : c[2] === "email" ? "email" : "text") + "' id='cr-" + c[0] + "' value='" + esc(d[c[0]] || "") + "'>") + "</div>";
+  });
+  h += "<button class='btn vert' onclick='enregistrerCorrections()'>💾 Enregistrer les corrections</button><button class='btn gris' onclick=\"aller('dossier')\">Annuler</button></div>";
+  $("vue").innerHTML = h;
+}
+async function enregistrerCorrections() {
+  const d = trouverInter(dossierId), ch = {};
+  CORR_CHAMPS.forEach((c) => { const v = $("cr-" + c[0]).value.trim(); if (v !== String(d[c[0]] || "").trim()) ch[c[0]] = v; });
+  if (!Object.keys(ch).length) { toast("Rien n'a changé."); return aller("dossier"); }
+  const c = corrections(); c[d.id] = Object.assign(c[d.id] || {}, ch); sauverCorrections(c);
+  const a = demandesLocales(), loc = a.find((x) => x.id === d.id); if (loc) { Object.assign(loc, ch); sauverDemandesLocales(a); }
+  const maj = { kind: "maj", interventionId: d.id, champs: ch, par: MOI, date: nowISO() };
+  await fileAjouter({ path: DEM_PATH + "/maj_" + d.id + "_" + tampon() + ".json", blob: new Blob([JSON.stringify(maj, null, 1)], { type: "application/json" }), type: "application/json", genre: "maj", ajout: Date.now() });
+  majFile(); traiterFile(); toast("✏️ Corrections enregistrées et envoyées au bureau ✓", 3500); ongletDossier = "infos"; aller("dossier");
+}
+
+/* ---------- questionnaire ---------- */
+function progression(d, e) {
   let n = 0, t = 0;
-  QCM.forEach((s) => s.q.forEach((q) => { if (s.ctrl || q.t === "un" || q.t === "plusieurs") { t++; const v = e.reponses[q.id]; if (v && (!Array.isArray(v) || v.length)) n++; } }));
+  qcmDe(d).forEach((s) => s.q.forEach((q) => { if (s.ctrl || q.t === "un" || q.t === "plusieurs") { t++; const v = e.reponses[q.id]; if (v && (!Array.isArray(v) || v.length)) n++; } }));
   return { n, t };
 }
 function htmlQcm(d, e) {
-  const p = progression(e);
-  let h = "<div class='carte'><div class='mini'>" + p.n + " / " + p.t + " questions remplies — tout est enregistré automatiquement</div><div class='prog'><div style='width:" + Math.round(100 * p.n / p.t) + "%'></div></div></div>";
-  QCM.forEach((sec, si) => {
+  const p = progression(d, e);
+  let h = "<div class='carte'><div class='mini'>" + (typeDe(d) === "entretien" ? "🧹 Questionnaire ENTRETIEN — " : "🔍 Questionnaire RECHERCHE DE FUITE — ") + p.n + " / " + p.t + " questions remplies — tout est enregistré automatiquement</div><div class='prog'><div style='width:" + Math.round(100 * p.n / p.t) + "%'></div></div></div>";
+  qcmDe(d).forEach((sec, si) => {
     h += "<div class='carte'><h2>" + (si + 1) + ". " + esc(sec.s) + "</h2>";
-    if (sec.ctrl) h += "<div class='mini' style='margin:-6px 0 12px'>Pour chaque point : Bon / Défaut / Non vu. En cas de défaut, prends une photo 📷 et note ce que tu vois.</div>";
+    if (sec.ctrl) h += "<div class='mini' style='margin:-6px 0 12px'>Pour chaque point : Bon / Défaut / Non vu. En cas de défaut, note ce que tu vois (les photos se prennent dans l'onglet 📷 Photos).</div>";
     sec.q.forEach((q) => { h += sec.ctrl ? htmlCtrl(q, e) : htmlQuestion(q, e); });
     h += "</div>";
   });
@@ -613,16 +838,14 @@ function htmlQuestion(q, e) {
 }
 function htmlCtrl(q, e) {
   const v = e.reponses[q.id] || "", n = e.notes[q.id] || "";
-  const nb = e.photos.filter((p) => p.point === q.l).length;
   const cls = { "Bon": "ok", "Défaut": "def", "Non vu": "nv", "Sans objet": "na" };
   return "<div class='ctrl" + (v === "Défaut" ? " defaut" : v === "Bon" ? " okk" : "") + "'><div class='lbl'>" + esc(q.l) + "</div><div class='aide'>" + esc(q.a) + "</div><div class='chips'>" +
-    CTRL.map((c) => "<button class='chip " + cls[c] + (v === c ? " sel" : "") + "' onclick=\"controler('" + q.id + "','" + c + "')\">" + (c === "Bon" ? "✔ " : c === "Défaut" ? "⚠ " : "") + c + "</button>").join("") +
-    "<button class='chip' onclick=\"prendrePhoto('DEFAUT','" + esc(q.l).replace(/'/g, "\\'") + "')\">📷" + (nb ? " " + nb : "") + "</button></div>" +
+    CTRL.map((c) => "<button class='chip " + cls[c] + (v === c ? " sel" : "") + "' onclick=\"controler('" + q.id + "','" + c + "')\">" + (c === "Bon" ? "✔ " : c === "Défaut" ? "⚠ " : "") + c + "</button>").join("") + "</div>" +
     (v === "Défaut" ? "<textarea style='margin-top:8px;min-height:60px' placeholder='Ce que tu vois (où, combien, taille…)' onchange=\"noter('" + q.id + "',this.value)\">" + esc(n) + "</textarea>" : "") + "</div>";
 }
-function trouverQ(id) { for (const s of QCM) for (const q of s.q) if (q.id === id) return q; return null; }
+function trouverQ(d, id) { for (const s of qcmDe(d)) for (const q of s.q) if (q.id === id) return q; return null; }
 function repondre(id, i) {
-  const q = trouverQ(id), e = etat(dossierId), o = q.o[i];
+  const d = trouverInter(dossierId), q = trouverQ(d, id), e = etat(dossierId), o = q.o[i];
   if (!e.debut) e.debut = nowISO();
   if (q.t === "un") e.reponses[id] = e.reponses[id] === o ? "" : o;
   else { const a = Array.isArray(e.reponses[id]) ? e.reponses[id] : []; const k = a.indexOf(o); if (k >= 0) a.splice(k, 1); else a.push(o); e.reponses[id] = a; }
@@ -633,22 +856,31 @@ function controler(id, v) { const e = etat(dossierId); if (!e.debut) e.debut = n
 function noter(id, v) { const e = etat(dossierId); e.notes[id] = v.trim(); sauverEtat(dossierId, e); }
 function garderScroll(fn) { const y = window.scrollY; fn(); window.scrollTo(0, y); }
 
+/* ---------- photos : compartiments ---------- */
 function htmlPhotos(d, e) {
-  let h = "<div class='carte'><h2>📷 Prendre une photo</h2><div class='mini' style='margin:-6px 0 12px'>Choisis d'abord ce que tu photographies : la photo est rangée toute seule.</div><div class='camgrid'>";
-  PHOTO_CATS.forEach((c) => {
-    const n = e.photos.filter((p) => p.categorie === c.l).length;
-    h += "<button class='cam' onclick=\"prendrePhoto('" + c.k + "')\"><b>" + c.ic + "</b>" + esc(c.l) + (n ? "<br><span class='n'>" + n + "</span>" : "") + "</button>";
-  });
-  h += "</div><button class='btn gris' style='margin-top:12px' onclick=\"depuisGalerie('AUTRE')\">🖼️ Ajouter depuis la galerie</button></div>";
-  if (e.photos.length) {
-    const nonEnv = e.photos.filter((p) => !p.envoye).length;
-    h += "<div class='carte'><h2>Photos du dossier (" + e.photos.length + ")</h2><div class='mini'>" + (nonEnv ? "⏳ " + nonEnv + " en cours d'envoi" : "✓ toutes envoyées sur le SharePoint") + " — touche une photo pour ajouter un commentaire</div><div class='vgrid'>";
-    e.photos.slice().reverse().forEach((p) => {
-      h += "<div class='vg' onclick=\"ouvrirPhoto('" + p.id.replace(/'/g, "\\'") + "')\"><img data-ap='" + esc(p.id) + "'><span class='e'>" + (p.envoye ? "✓" : "⏳") + (p.commentaire ? " 💬" : "") + "</span><div class='k'>" + esc(p.categorie) + "</div></div>";
+  const cats = catsDe(d);
+  const parCat = {}; cats.forEach((c) => parCat[c.k] = []);
+  e.photos.forEach((p) => parCat[catDePhoto(d, p).k].push(p));
+  const nonEnv = e.photos.filter((p) => !p.envoye).length;
+  if (!compSel) {
+    let h = "<div class='carte'><h2>📷 Photos — choisis un compartiment</h2><div class='mini' style='margin:-6px 0 12px'>Entre dans un compartiment pour y prendre ou y ranger tes photos." + (e.photos.length ? " " + (nonEnv ? "⏳ " + nonEnv + " en cours d'envoi." : "✓ Toutes envoyées.") : "") + "</div><div class='camgrid'>";
+    cats.forEach((c) => {
+      const l = parCat[c.k], der = l[l.length - 1];
+      h += "<button class='cam comp' onclick=\"compSel='" + c.k + "';rendreDossier();window.scrollTo(0,0)\">" + (der ? "<img data-ap='" + esc(der.id) + "'>" : "<b>" + c.ic + "</b>") + "<span>" + (der ? c.ic + " " : "") + esc(c.l) + "</span><span class='n'>" + l.length + " photo" + (l.length > 1 ? "s" : "") + "</span></button>";
     });
-    h += "</div></div>";
+    return h + "</div></div>";
   }
-  return h;
+  const c = cats.find((x) => x.k === compSel) || cats[0], l = parCat[c.k];
+  let h = "<button class='btn gris pt' onclick='compSel=null;rendreDossier()'>‹ Tous les compartiments</button>" +
+    "<div class='carte'><h2>" + c.ic + " " + esc(c.l) + " <span class='mini'>(" + l.length + ")</span></h2>" +
+    "<button class='btn vert' onclick=\"prendrePhoto('" + c.k + "')\">📷 Prendre une photo</button>" +
+    "<button class='btn gris' onclick=\"depuisGalerie('" + c.k + "')\">🖼️ Ajouter depuis la galerie</button>";
+  if (l.length) {
+    h += "<div class='mini' style='margin-top:8px'>Touche une photo pour la commenter ou la ranger ailleurs.</div><div class='vgrid'>";
+    l.slice().reverse().forEach((p) => { h += "<div class='vg' onclick=\"ouvrirPhoto('" + js(p.id) + "')\"><img data-ap='" + esc(p.id) + "'><span class='e'>" + (p.envoye ? "✓" : "⏳") + (p.commentaire ? " 💬" : "") + "</span></div>"; });
+    h += "</div>";
+  } else h += "<div class='mini centre' style='margin-top:10px'>Aucune photo dans ce compartiment.</div>";
+  return h + "</div>";
 }
 async function chargerApercus() {
   for (const img of document.querySelectorAll("img[data-ap]")) {
@@ -656,35 +888,35 @@ async function chargerApercus() {
   }
 }
 function htmlFin(d, e) {
-  const p = progression(e), manque = [];
+  const p = progression(d, e), manque = [], ent = typeDe(d) === "entretien", ctrlSec = qcmDe(d).find((s) => s.ctrl);
   if (e.photos.length < 4) manque.push("au moins 4 photos (" + e.photos.length + " prise(s))");
-  if (!e.reponses.trouvee) manque.push("la question « Fuite trouvée ? »");
-  if (!e.photos.some((x) => x.categorie === "Vue d'ensemble toiture")) manque.push("une vue d'ensemble de la toiture");
-  const nbCtrl = QCM.find((s) => s.ctrl).q.filter((q) => e.reponses[q.id]).length;
+  if (ent) { if (!e.reponses.etatApres) manque.push("la question « État de la toiture après l'entretien »"); if (!e.photos.some((x) => x.cat === "AVANT") || !e.photos.some((x) => x.cat === "APRES")) manque.push("des photos AVANT et APRÈS"); }
+  else if (!e.reponses.trouvee) manque.push("la question « Fuite trouvée ? »");
+  if (!e.photos.some((x) => x.cat === "VUE GENERALE" || /vue d'ensemble/i.test(x.categorie))) manque.push("une vue d'ensemble de la toiture");
+  const nbCtrl = ctrlSec.q.filter((q) => e.reponses[q.id]).length;
   if (nbCtrl < 5) manque.push("les points de contrôle (" + nbCtrl + " remplis)");
-  let h = "<div class='carte'><h2>🏁 Fin d'intervention</h2>" +
-    ligne("Questions", p.n + " / " + p.t) + ligne("Photos", String(e.photos.length)) + ligne("Défauts relevés", String(QCM.find((s) => s.ctrl).q.filter((q) => e.reponses[q.id] === "Défaut").length)) +
+  let h = "<div class='carte'><h2>🏁 Fin " + (ent ? "de l'entretien" : "d'intervention") + "</h2>" +
+    ligne("Questions", p.n + " / " + p.t) + ligne("Photos", String(e.photos.length)) + ligne("Défauts relevés", String(ctrlSec.q.filter((q) => e.reponses[q.id] === "Défaut").length)) +
     ligne("Début", e.debut ? e.debut.replace("T", " à ").substring(0, 18) : "") + ligne("Fin", e.fin ? e.fin.replace("T", " à ").substring(0, 18) : "") + "</div>";
   if (manque.length && e.etat !== "terminee") h += "<div class='alerte'>Pour un bon rapport, il manque :<br>• " + manque.join("<br>• ") + "</div>";
   if (e.etat === "terminee") {
-    h += "<div class='alerte' style='background:#e4f4e9;color:#1a7a3c'>✅ Intervention marquée terminée. Le bureau a reçu le questionnaire et les photos" + "" + ".</div>" +
+    h += "<div class='alerte' style='background:#e4f4e9;color:#1a7a3c'>✅ Mission terminée : elle est rangée dans « Terminées » sur ton planning. Le bureau a reçu le questionnaire et les photos.</div>" +
       "<button class='btn gris' onclick='rouvrir()'>↩ Rouvrir pour compléter</button>";
   } else {
-    h += "<button class='btn vert' onclick='terminer()'>✅ J'ai terminé l'intervention</button><div class='mini centre'>Le bureau est prévenu et le rapport pourra être rédigé.</div>";
+    h += "<button class='btn vert' onclick='terminer()'>✅ J'ai terminé " + (ent ? "l'entretien" : "l'intervention") + "</button><div class='mini centre'>Le bureau est prévenu et le rapport pourra être rédigé.</div>";
   }
   return h;
 }
 function terminer() {
-  if (!confirm("Marquer l'intervention comme terminée ?")) return;
+  if (!confirm("Marquer la mission comme terminée ?")) return;
   const e = etat(dossierId); e.etat = "terminee"; e.fin = nowISO(); if (!e.debut) e.debut = e.fin;
   localStorage.setItem(cleEtat(dossierId), JSON.stringify(e)); mettreFicheEnFile(dossierId);
-  toast("Merci ! Envoi au bureau…", 3000); rendreDossier();
+  toast("Merci ! Mission terminée et envoyée au bureau ✓", 3000); aller("planning");
 }
 function rouvrir() { const e = etat(dossierId); e.etat = "en_cours"; e.fin = ""; sauverEtat(dossierId, e); rendreDossier(); }
 
-
 /* =====================================================================
-   NOUVELLE DEMANDE DEPUIS LE TÉLÉPHONE (assistant en 5 étapes)
+   NOUVELLE DEMANDE DEPUIS LE TÉLÉPHONE (assistant en 5 étapes, tous les intervenants)
    ===================================================================== */
 let ND = null;
 const TYPES_ND = [
@@ -702,7 +934,7 @@ function nouvelleDemande() {
 function ndSauver() { localStorage.setItem("rdf_nd_brouillon", JSON.stringify(ND)); }
 function ndChamp(k, v) { ND[k] = v; ndSauver(); }
 function ndAller(n) { ND.etape = n; ndSauver(); rendre(); window.scrollTo(0, 0); }
-function ndAbandon() { if (!confirm("Abandonner cette demande ?")) return; localStorage.removeItem("rdf_nd_brouillon"); ND = null; vueCourante = "liste"; rendre(); }
+function ndAbandon() { if (!confirm("Abandonner cette demande ?")) return; localStorage.removeItem("rdf_nd_brouillon"); ND = null; aller("planning"); }
 function inp(k, ph, type) { return "<input type='" + (type || "text") + "' value='" + esc(ND[k]) + "' placeholder='" + esc(ph || "") + "' oninput=\"ndChamp('" + k + "',this.value)\"" + (type === "tel" ? " inputmode='tel'" : "") + ">"; }
 function rendreNouvelle() {
   titre("Nouvelle recherche de fuite", "Étape " + Math.min(ND.etape, 5) + " sur 5", true);
@@ -715,7 +947,7 @@ function rendreNouvelle() {
       "<button class='btn gris' onclick='ndAbandon()'>Annuler</button>";
   } else if (ND.etape === 2) {
     h += "<div class='q-titre'>C'est où ? 📍</div><div class='q-sous'>Si tu es sur place, le téléphone peut trouver l'adresse tout seul.</div>" +
-      "<button class='btn' id='nd-gps' onclick='ndPosition()'>📍 Je suis sur place : trouver l'adresse</button>" +
+      "<button class='btn' id='nd-gps' onclick=\"positionVers('nd')\">📍 Je suis sur place : trouver l'adresse</button>" +
       "<div class='champ'><label>Adresse de la fuite</label>" + inp("adresse", "N°, rue, code postal, ville") + "</div>" +
       (ND.type !== "Particulier" ? "<div class='champ'><label>Nom de la résidence / du bâtiment <span class='opt'>(si tu le connais)</span></label>" + inp("residence", "ex. Résidence Les Tilleuls") + "</div>" : "") +
       "<div class='champ'><label>Bâtiment, étage, appartement <span class='opt'>(facultatif)</span></label>" + inp("complement", "ex. Bât. B, 4e étage, appt 42") + "</div>" + nav(!!ND.adresse.trim());
@@ -743,7 +975,7 @@ function rendreNouvelle() {
   } else {
     h = "<div class='fete'><div class='e'>" + (ND.maintenant ? "🔍" : "🎉") + "</div><div class='q-titre'>" + (ND.maintenant ? "C'est parti !" : "Demande envoyée !") + "</div><div class='q-sous'>" +
       (ND.maintenant ? "Le dossier est créé. Réponds aux questions et prends tes photos, comme d'habitude." : "Le bureau la reçoit et va la programmer. Merci ! 👍") + "</div>" +
-      (ND.maintenant ? "<button class='btn vert' onclick=\"ouvrirDossier('" + ND.id + "');ongletDossier='qcm';rendre()\">Commencer ›</button>" : "<button class='btn' onclick=\"vueCourante='liste';rendre()\">Retour à mes dossiers</button>") + "</div>";
+      (ND.maintenant ? "<button class='btn vert' onclick=\"ouvrirDossier('" + ND.id + "');ongletDossier='qcm';rendre()\">Commencer ›</button>" : "<button class='btn' onclick=\"aller('planning')\">Retour à mon planning</button>") + "</div>";
   }
   $("vue").innerHTML = h;
 }
@@ -752,19 +984,24 @@ function ndSuivant() {
   if (ND.etape === 2 && !ND.adresse.trim()) { toast("Indique l'adresse (ou touche 📍)."); return; }
   ndAller(ND.etape + 1);
 }
-function ndPosition() {
+/* trouve l'adresse avec le GPS (cible : assistant « nd » ou requête admin « rq ») */
+function positionVers(cible) {
   if (!navigator.geolocation) { toast("Localisation non disponible sur ce téléphone."); return; }
-  $("nd-gps").textContent = "📡 Recherche de ta position…";
+  const b = $(cible + "-gps"); if (b) b.textContent = "📡 Recherche de ta position…";
   navigator.geolocation.getCurrentPosition(async (pos) => {
     try {
       const r = await fetch("https://api-adresse.data.gouv.fr/reverse/?lon=" + pos.coords.longitude + "&lat=" + pos.coords.latitude);
       const j = await r.json(); const f = j.features && j.features[0];
-      if (f) { ND.adresse = f.properties.label; ND.gps = pos.coords.latitude.toFixed(5) + "," + pos.coords.longitude.toFixed(5); ndSauver(); rendre(); toast("📍 Adresse trouvée — vérifie-la !"); }
-      else { toast("Adresse introuvable : tape-la."); rendre(); }
+      const gps = pos.coords.latitude.toFixed(5) + "," + pos.coords.longitude.toFixed(5);
+      if (f) {
+        if (cible === "nd") { ND.adresse = f.properties.label; ND.gps = gps; ndSauver(); }
+        else { rqLire(); RQ.adChantier = f.properties.label; RQ.gps = gps; rqSauver(); }
+        rendre(); toast("📍 Adresse trouvée — vérifie-la !");
+      } else { toast("Adresse introuvable : tape-la."); rendre(); }
     } catch (e) { toast("Pas de réseau pour trouver l'adresse : tape-la."); rendre(); }
   }, () => { toast("Localisation refusée : tape l'adresse."); rendre(); }, { enableHighAccuracy: true, timeout: 15000 });
 }
-const propre = (x) => String(x || "").normalize("NFD").replace(/[\u0300-\u036f]/g, "").toUpperCase().replace(/[\\/:*?"<>|#%]/g, " ").replace(/\s+/g, " ").trim();
+const propre = (x) => String(x || "").normalize("NFD").replace(/[̀-ͯ]/g, "").toUpperCase().replace(/[\\/:*?"<>|#%]/g, " ").replace(/\s+/g, " ").trim();
 function cheminNouveauDossier(d) {
   const an = d.date.substring(0, 4), cat = /agence|syndic/i.test(d.typeClient) ? "AGENCES" : /particulier/i.test(d.typeClient) ? "PARTICULIERS" : "ENTREPRISES";
   let p = (CFG.racineDossiers || "MESSENT ASSISTANCE") + "/" + an + "/RECHERCHE DE FUITE/" + cat;
@@ -776,7 +1013,7 @@ async function ndCreer(maintenant) {
   const n = new Date(), id = "t" + n.getTime().toString(36) + Math.random().toString(36).slice(2, 5);
   const agence = ND.type !== "Particulier";
   const note = [ND.symptomes.join(", "), ND.texte.trim()].filter(Boolean).join(" — ");
-  const d = { id, cree: today(), date: today(), origine: "Téléphone (technicien)", depuisTel: true, aCompleter: true, creePar: MOI,
+  const d = { id, type: "rdf", cree: today(), date: today(), origine: "Téléphone (technicien)", depuisTel: true, aCompleter: true, creePar: MOI,
     typeClient: ND.type || "Particulier", client: ND.client.trim() || "À COMPLÉTER", contact: ND.contact.trim(), tel: "", mail: "",
     adresse: agence ? "" : ND.adresse.trim(), ailleurs: agence, chantier: agence ? ND.residence.trim() : "", adChantier: agence ? ND.adresse.trim() : "",
     batiment: ND.complement.trim(), contactSite: ND.sur.trim(), telSite: ND.telSur.trim(), urgence: !!ND.urgent, note, gps: ND.gps || "",
@@ -785,10 +1022,81 @@ async function ndCreer(maintenant) {
   if (maintenant) d.dossier = "SP:" + cheminNouveauDossier(d).replace(/\//g, "\\");
   const a = demandesLocales(); a.push(d); sauverDemandesLocales(a);
   const blob = new Blob([JSON.stringify(d, null, 1)], { type: "application/json" });
-  await fileAjouter({ path: (CFG.demandesPath || "MESSENT ASSISTANCE/APPLICATION/RECHERCHE DE FUITE/DEMANDES TELEPHONE") + "/" + id + ".json", blob, type: "application/json", genre: "demande", ajout: Date.now() });
+  await fileAjouter({ path: DEM_PATH + "/" + id + ".json", blob, type: "application/json", genre: "demande", ajout: Date.now() });
   if (maintenant) { const e = etat(id); e.debut = nowISO(); localStorage.setItem(cleEtat(id), JSON.stringify(e)); await mettreFicheEnFile(id); }
   localStorage.removeItem("rdf_nd_brouillon");
   ND = { etape: 6, id, maintenant }; majFile(); traiterFile(); rendre(); window.scrollTo(0, 0);
+}
+
+/* =====================================================================
+   REQUÊTE POUR L'ASSISTANCE (admin) : demande complète + photos + infos devis
+   ===================================================================== */
+let RQ = null;
+function rqNeuve() { return { id: "rq" + Date.now().toString(36) + Math.random().toString(36).slice(2, 5), type: "rdf", typeClient: "", client: "", contact: "", tel: "", mail: "", adresse: "", chantier: "", adChantier: "", batiment: "", occupant: "", telOcc: "", contactSite: "", telSite: "", accesInfo: "", note: "", devisInfo: "", devisAFaire: false, urgence: false, gps: "", photos: [] }; }
+function nouvelleRequete() { RQ = lireLS("rdf_rq_brouillon", null) || rqNeuve(); vueCourante = "requete"; history.pushState({}, ""); rendre(); window.scrollTo(0, 0); }
+function rqSauver() { localStorage.setItem("rdf_rq_brouillon", JSON.stringify(RQ)); }
+function rqLire() { document.querySelectorAll("[data-rq]").forEach((el) => { RQ[el.getAttribute("data-rq")] = el.value; }); }
+function rqChoix(k, v) { rqLire(); RQ[k] = (RQ[k] === v && typeof v === "boolean") ? !v : v; rqSauver(); garderScroll(rendre); }
+function rqChamp(k, label, ph, type, zone) {
+  return "<div class='champ'><label>" + label + "</label>" + (zone ? "<textarea data-rq='" + k + "' placeholder='" + esc(ph || "") + "' oninput='rqLire();rqSauver()'>" + esc(RQ[k]) + "</textarea>" :
+    "<input type='" + (type || "text") + "' data-rq='" + k + "' value='" + esc(RQ[k]) + "' placeholder='" + esc(ph || "") + "' oninput='rqLire();rqSauver()'" + (type === "tel" ? " inputmode='tel'" : "") + ">") + "</div>";
+}
+function rendreRequete() {
+  titre("Nouvelle requête", "pour l'assistance", true);
+  const ch = (k, v, l) => "<button class='chip" + (RQ[k] === v ? " sel" : "") + "' onclick=\"rqChoix('" + k + "','" + js(v) + "')\">" + l + "</button>";
+  let h = "<div class='carte'><h2>1. Type d'intervention</h2><div class='chips'>" + ch("type", "rdf", "🔍 Recherche de fuite") + ch("type", "entretien", "🧹 Entretien (contrat)") + "</div>" +
+    "<button class='urgent" + (RQ.urgence ? " sel" : "") + "' style='margin-top:12px' onclick=\"rqChoix('urgence'," + (!RQ.urgence) + ")\"><span style='font-size:26px'>" + (RQ.urgence ? "🔴" : "⚪") + "</span>Urgent</button></div>";
+  h += "<div class='carte'><h2>2. Le client</h2><div class='chips' style='margin-bottom:12px'>" + ch("typeClient", "Particulier", "🏠 Particulier") + ch("typeClient", "Agence / syndic", "🏢 Agence / syndic") + ch("typeClient", "Entreprise", "🏭 Entreprise / autre") + "</div>" +
+    rqChamp("client", "Nom du client / de l'agence", "ex. CITYA, M. Dupont…") + rqChamp("contact", "Contact (gestionnaire)", "") + rqChamp("tel", "Téléphone", "", "tel") + rqChamp("mail", "Mail", "", "email") + rqChamp("adresse", "Adresse du client", "N°, rue, CP, ville") + "</div>";
+  h += "<div class='carte'><h2>3. Le lieu</h2><button class='btn' id='rq-gps' onclick=\"rqLire();rqSauver();positionVers('rq')\">📍 Je suis sur place : trouver l'adresse</button>" +
+    rqChamp("chantier", "Résidence / bâtiment / site", "ex. Résidence Le Connétable") + rqChamp("adChantier", "Adresse de l'intervention", "si différente de celle du client") +
+    rqChamp("batiment", "Bâtiment, étage, appartement", "ex. Bât. B, 4e, appt 42") + rqChamp("occupant", "Occupant", "") + rqChamp("telOcc", "Tél. occupant", "", "tel") +
+    rqChamp("contactSite", "Contact sur place", "gardien, responsable…") + rqChamp("telSite", "Tél. sur place", "", "tel") + rqChamp("accesInfo", "Accès / clés / codes", "") + "</div>";
+  h += "<div class='carte'><h2>4. Notes pour l'assistance</h2>" + rqChamp("note", "Ce que tu as vu / ce qu'il faut faire", "Tu peux dicter avec le 🎤 du clavier", "", true) +
+    rqChamp("devisInfo", "Infos pour le devis", "Surfaces, longueurs, travaux, matériaux, accès (nacelle…)", "", true) +
+    "<button class='urgent" + (RQ.devisAFaire ? " sel" : "") + "' style='border-color:" + (RQ.devisAFaire ? "#6a1b9a" : "") + ";color:" + (RQ.devisAFaire ? "#6a1b9a" : "") + ";background:" + (RQ.devisAFaire ? "#f6effb" : "") + "' onclick=\"rqChoix('devisAFaire'," + (!RQ.devisAFaire) + ")\"><span style='font-size:26px'>" + (RQ.devisAFaire ? "📄" : "⚪") + "</span>Un devis est à faire</button></div>";
+  h += "<div class='carte'><h2>5. Photos (" + RQ.photos.length + ")</h2><div class='camgrid'>" +
+    PHOTO_CATS_REQ.map((c) => "<button class='cam' onclick=\"rqLire();rqSauver();prendrePhoto('" + c.k + "','requete')\"><b>" + c.ic + "</b>" + esc(c.l) + "<span class='n'>" + RQ.photos.filter((p) => p.cat === c.k).length + "</span></button>").join("") + "</div>" +
+    "<button class='btn gris' style='margin-top:10px' onclick=\"rqLire();rqSauver();depuisGalerie('AUTRE','requete')\">🖼️ Ajouter depuis la galerie</button>" +
+    (RQ.photos.length ? "<div class='vgrid'>" + RQ.photos.slice().reverse().map((p) => "<div class='vg' onclick=\"rqSupprPhoto('" + js(p.id) + "')\"><img data-ap='" + esc(p.id) + "'><span class='e'>" + (p.envoye ? "✓" : "⏳") + "</span><div class='k'>" + esc(p.categorie) + "</div></div>").join("") + "</div><div class='mini'>Touche une photo pour la retirer.</div>" : "") + "</div>";
+  h += "<button class='btn vert' style='font-size:19px;padding:18px' onclick='rqEnvoyer()'>📨 Envoyer à l'assistance</button><button class='btn gris' onclick='rqAbandon()'>Abandonner</button>";
+  $("vue").innerHTML = h; chargerApercus();
+}
+async function rqAjouterPhotos(files) {
+  if (!files || !files.length) return;
+  rqLire();
+  const cat = PHOTO_CATS_REQ.find((c) => c.k === photoCatEnCours) || PHOTO_CATS_REQ[PHOTO_CATS_REQ.length - 1];
+  for (const f of files) {
+    try {
+      const { big, mini } = await reduire(f);
+      const fichier = slug(cat.k) + "_" + tampon() + "_" + Math.floor(Math.random() * 900 + 100) + ".jpg", photoId = RQ.id + "|" + fichier;
+      await apercuPut(photoId, mini);
+      RQ.photos.push({ id: photoId, fichier, cat: cat.k, categorie: cat.l, envoye: false });
+      await fileAjouter({ path: DEM_PATH + "/REQUETES/" + RQ.id + "/" + fichier, blob: big, type: "image/jpeg", genre: "photo-req", photoId, ajout: Date.now() });
+    } catch (e) { toast("Photo illisible : " + esc(e.message), 4000); }
+  }
+  rqSauver(); majFile(); traiterFile(); rendre(); toast(files.length + " photo(s) ajoutée(s) ✓");
+}
+async function rqSupprPhoto(photoId) {
+  if (!confirm("Retirer cette photo de la requête ?")) return;
+  rqLire(); const p = RQ.photos.find((x) => x.id === photoId); RQ.photos = RQ.photos.filter((x) => x.id !== photoId); rqSauver();
+  if (p) await fileRetirer(DEM_PATH + "/REQUETES/" + RQ.id + "/" + p.fichier);
+  majFile(); rendre();
+}
+async function rqAbandon() {
+  if (!confirm("Abandonner cette requête ? (les photos déjà prises sont retirées)")) return;
+  for (const p of RQ.photos) await fileRetirer(DEM_PATH + "/REQUETES/" + RQ.id + "/" + p.fichier);
+  localStorage.removeItem("rdf_rq_brouillon"); RQ = null; majFile(); aller("planning");
+}
+async function rqEnvoyer() {
+  rqLire();
+  if (!RQ.client.trim() && !RQ.adresse.trim() && !RQ.adChantier.trim()) { toast("Indique au moins le client ou une adresse."); return; }
+  const q = Object.assign({}, RQ, { kind: "requete", date: nowISO(), creePar: MOI, ailleurs: !!(RQ.chantier.trim() || RQ.adChantier.trim()),
+    photos: RQ.photos.map((p) => ({ fichier: p.fichier, categorie: p.categorie })) });
+  await fileAjouter({ path: DEM_PATH + "/req_" + RQ.id + ".json", blob: new Blob([JSON.stringify(q, null, 1)], { type: "application/json" }), type: "application/json", genre: "requete", ajout: Date.now() });
+  const l = lireLS("rdf_mes_requetes", []); l.push({ id: RQ.id, client: RQ.client, type: RQ.type, date: q.date, devisAFaire: RQ.devisAFaire }); localStorage.setItem("rdf_mes_requetes", JSON.stringify(l.slice(-30)));
+  localStorage.removeItem("rdf_rq_brouillon"); RQ = null; majFile(); traiterFile();
+  $("vue").innerHTML = "<div class='fete'><div class='e'>📨</div><div class='q-titre'>Requête envoyée !</div><div class='q-sous'>L'assistance la retrouve dans l'onglet « Nouvelle requête » de l'appli du bureau.</div><button class='btn' onclick=\"aller('planning')\">Retour au planning</button></div>";
 }
 
 /* ---------- démarrage ---------- */
@@ -799,8 +1107,8 @@ async function ndCreer(maintenant) {
   const ok = await initAuth();
   if (!DEMO && !ok) { if (msalApp) { vueCourante = "connexion"; rendre(); } return; }
   if (!(await chargerDonnees())) return;
-  if (MOI && DATA.techniciens.indexOf(MOI) < 0) MOI = "";
-  vueCourante = MOI ? "liste" : "nom";
+  jourSel = today();
+  vueCourante = verifierSession() ? "planning" : (comptesDispo().length ? "login" : "nom");
   rendre(); majFile(); traiterFile();
 })();
 </script>
